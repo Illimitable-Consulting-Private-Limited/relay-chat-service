@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relay — Inbox Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0f172a;
+      --surface:  #1e293b;
+      --border:   #334155;
+      --text:     #e2e8f0;
+      --muted:    #94a3b8;
+      --accent:   #6366f1;
+      --accent-h: #818cf8;
+      --success:  #10b981;
+      --warn:     #f59e0b;
+      --danger:   #ef4444;
+      --active:   #1e3a5f;
+    }
+
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* ── Config panel ── */
+    #config { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0.875rem 1.25rem; flex-shrink: 0; }
+    #config h1 { font-size: 1rem; font-weight: 700; margin-bottom: 0.75rem; }
+    #config h1 span { font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+    .cfg-row { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+    .cfg-group { display: flex; flex-direction: column; gap: 0.25rem; }
+    .cfg-group label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .cfg-group input { padding: 0.4rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.8rem; }
+    .cfg-group input:focus { outline: none; border-color: var(--accent); }
+    .cfg-group.wide input { width: 220px; }
+    .cfg-group.narrow input { width: 130px; }
+    button { padding: 0.45rem 1rem; background: var(--accent); color: white; border: none; border-radius: 6px; font-size: 0.8rem; font-weight: 500; cursor: pointer; transition: background 0.15s; white-space: nowrap; align-self: flex-end; }
+    button:hover:not(:disabled) { background: var(--accent-h); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.ghost { background: #334155; color: var(--muted); }
+    button.ghost:hover:not(:disabled) { background: #475569; color: var(--text); }
+    #statusBar { margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); min-height: 1rem; }
+    #statusBar .ok  { color: var(--success); }
+    #statusBar .err { color: var(--danger); }
+
+    /* ── Main layout ── */
+    #app { display: none; flex: 1; overflow: hidden; }
+    #app.visible { display: flex; }
+
+    /* ── Sidebar ── */
+    #sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); }
+
+    .sidebar-header { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+    .sidebar-header .title { font-size: 0.875rem; font-weight: 600; }
+    .sidebar-header .new-dm-btn { padding: 0.3rem 0.65rem; font-size: 0.72rem; }
+
+    #convList { flex: 1; overflow-y: auto; }
+    #convList::-webkit-scrollbar { width: 4px; }
+    #convList::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .conv-item { padding: 0.75rem 1rem; cursor: pointer; border-bottom: 1px solid #1e293b; display: flex; align-items: flex-start; gap: 0.6rem; transition: background 0.1s; }
+    .conv-item:hover { background: #273549; }
+    .conv-item.active { background: var(--active); border-left: 3px solid var(--accent); padding-left: calc(1rem - 3px); }
+
+    .conv-avatar { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 700; flex-shrink: 0; color: white; background: #312e81; }
+    .conv-avatar.group { border-radius: 8px; background: #065f46; }
+
+    .conv-info { flex: 1; min-width: 0; }
+    .conv-name-row { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.2rem; }
+    .conv-name { font-size: 0.83rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+    .conv-time { font-size: 0.65rem; color: var(--muted); flex-shrink: 0; }
+    .conv-preview { font-size: 0.75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0.3rem; }
+    .unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+
+    .unread-badge { background: var(--danger); color: white; border-radius: 9999px; font-size: 0.62rem; font-weight: 700; padding: 0.1rem 0.4rem; min-width: 16px; text-align: center; display: none; flex-shrink: 0; }
+    .unread-badge.visible { display: inline-flex; align-items: center; justify-content: center; }
+
+    .conv-empty { padding: 2rem 1rem; text-align: center; color: var(--muted); font-size: 0.8rem; }
+
+    /* ── Message panel ── */
+    #msgPanel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+    .msg-panel-header { padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
+    .msg-panel-header .ph-avatar { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; font-weight: 700; color: white; background: #312e81; flex-shrink: 0; }
+    .msg-panel-header .ph-avatar.group { border-radius: 7px; background: #065f46; }
+    .msg-panel-header .ph-name { font-weight: 600; font-size: 0.875rem; }
+    .msg-panel-header .ph-sub  { font-size: 0.72rem; color: var(--muted); margin-left: 0.3rem; }
+    .msg-panel-header .mark-read-btn { margin-left: auto; padding: 0.25rem 0.6rem; font-size: 0.7rem; background: #334155; color: var(--muted); }
+
+    #noConv { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.875rem; flex-direction: column; gap: 0.5rem; }
+    #noConv .hint { font-size: 0.75rem; color: #475569; }
+
+    .load-more-bar { padding: 0.4rem; text-align: center; flex-shrink: 0; }
+    .load-more-bar button { font-size: 0.75rem; padding: 0.3rem 0.75rem; }
+
+    .messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
+    .messages::-webkit-scrollbar { width: 4px; }
+    .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .msg { display: flex; flex-direction: column; max-width: 72%; }
+    .msg.own   { align-self: flex-end; align-items: flex-end; }
+    .msg.other { align-self: flex-start; align-items: flex-start; }
+    .msg-sender { font-size: 0.68rem; color: var(--muted); margin-bottom: 0.2rem; }
+    .msg-bubble { padding: 0.5rem 0.75rem; border-radius: 12px; font-size: 0.85rem; line-height: 1.5; word-break: break-word; }
+    .msg.own   .msg-bubble { background: #1e3a5f; border-bottom-right-radius: 3px; }
+    .msg.other .msg-bubble { background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+    .msg-time { font-size: 0.65rem; color: var(--muted); margin-top: 0.2rem; }
+
+    .catchup-sep { align-self: center; font-size: 0.7rem; color: #64748b; background: #1e293b; border: 1px solid var(--border); border-radius: 9999px; padding: 0.2rem 0.75rem; margin: 0.25rem 0; }
+    .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.875rem; }
+
+    .typing-indicator { padding: 0.4rem 1rem; font-size: 0.75rem; color: var(--muted); min-height: 1.5rem; font-style: italic; flex-shrink: 0; }
+
+    .input-area { padding: 0.75rem 1rem; background: var(--surface); border-top: 1px solid var(--border); display: flex; gap: 0.5rem; align-items: flex-end; flex-shrink: 0; }
+    .input-area textarea { flex: 1; padding: 0.55rem 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 0.875rem; font-family: inherit; resize: none; max-height: 100px; line-height: 1.5; }
+    .input-area textarea:focus { outline: none; border-color: var(--accent); }
+    .input-area textarea::placeholder { color: #475569; }
+
+    /* ── New DM modal ── */
+    #dmModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 100; align-items: center; justify-content: center; }
+    #dmModal.open { display: flex; }
+    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; width: 340px; }
+    .modal-box h3 { font-size: 0.875rem; font-weight: 600; margin-bottom: 1rem; }
+    .modal-box input { width: 100%; padding: 0.5rem 0.65rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.83rem; margin-bottom: 0.875rem; }
+    .modal-box input:focus { outline: none; border-color: var(--accent); }
+    .modal-btn-row { display: flex; gap: 0.5rem; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+
+  <!-- ── Config ── -->
+  <div id="config">
+    <h1>Relay — Inbox Demo <span>conversation list · room switching · live unread</span></h1>
+    <div class="cfg-row">
+      <div class="cfg-group wide">
+        <label>Server URL</label>
+        <input id="serverUrl" value="http://localhost:3001">
+      </div>
+      <div class="cfg-group wide">
+        <label>API Key</label>
+        <input id="apiKey" placeholder="Tenant apiKey">
+      </div>
+      <div class="cfg-group wide">
+        <label>API Secret</label>
+        <input id="apiSecret" type="password" placeholder="Tenant apiSecret">
+      </div>
+      <div class="cfg-group narrow">
+        <label>User ID</label>
+        <input id="userId" value="alice">
+      </div>
+      <div class="cfg-group narrow">
+        <label>Display Name</label>
+        <input id="userName" value="Alice">
+      </div>
+      <button id="connectBtn" onclick="connect()">Connect</button>
+      <button class="ghost" id="disconnectBtn" onclick="disconnect()" style="display:none">Disconnect</button>
+    </div>
+    <div id="statusBar">Not connected.</div>
+  </div>
+
+  <!-- ── App ── -->
+  <div id="app">
+    <!-- Sidebar -->
+    <div id="sidebar">
+      <div class="sidebar-header">
+        <span class="title">Conversations</span>
+        <button class="ghost new-dm-btn" onclick="openDmModal()">+ New DM</button>
+      </div>
+      <div id="convList">
+        <div class="conv-empty">No conversations yet.<br>Start one with + New DM.</div>
+      </div>
+    </div>
+
+    <!-- Message panel -->
+    <div id="msgPanel">
+      <div id="noConv">
+        <span>Select a conversation to start chatting</span>
+        <span class="hint">Or click "+ New DM" to start a new one</span>
+      </div>
+      <div id="activeConv" style="display:none;flex:1;flex-direction:column;min-height:0">
+        <div class="msg-panel-header" id="panelHeader">
+          <div class="ph-avatar" id="phAvatar">?</div>
+          <span class="ph-name" id="phName"></span>
+          <span class="ph-sub" id="phSub"></span>
+          <button class="ghost mark-read-btn" onclick="markRead()">Mark Read</button>
+        </div>
+        <div class="load-more-bar" id="loadMoreBar" style="display:none">
+          <button class="ghost" id="loadMoreBtn" onclick="loadMore()">Load older messages</button>
+        </div>
+        <div class="messages" id="messages"></div>
+        <div class="typing-indicator" id="typingIndicator"></div>
+        <div class="input-area">
+          <textarea id="msgInput" rows="1" placeholder="Type a message… (Enter to send, Shift+Enter for newline)"
+            oninput="onInput()" onkeydown="onKeyDown(event)" onblur="onBlur()"></textarea>
+          <button onclick="sendMessage()">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── New DM modal ── -->
+  <div id="dmModal">
+    <div class="modal-box">
+      <h3>New Direct Message</h3>
+      <label style="font-size:0.75rem;color:var(--muted);display:block;margin-bottom:0.3rem">Recipient User ID</label>
+      <input id="dmUserId" placeholder="e.g. bob" onkeydown="if(event.key==='Enter')createDm()">
+      <div class="modal-btn-row">
+        <button class="ghost" onclick="closeDmModal()">Cancel</button>
+        <button onclick="createDm()">Open DM</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="../sdk/relay-client.js"></script>
+  <script>
+    // ── Helpers ───────────────────────────────────────────────────────────────
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+    async function signJWT(payload, secret) {
+      const enc = obj => btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
+        .replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+      const unsigned = `${enc({alg:'HS256',typ:'JWT'})}.${enc(payload)}`;
+      const key = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(secret),
+        {name:'HMAC',hash:'SHA-256'}, false, ['sign']
+      );
+      const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(unsigned));
+      const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
+        .replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+      return `${unsigned}.${b64}`;
+    }
+
+    function setStatus(html) { $('statusBar').innerHTML = html; }
+    function fmtTime(d)      { return new Date(d).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); }
+    function fmtDate(d)      {
+      const now  = new Date();
+      const date = new Date(d);
+      if (date.toDateString() === now.toDateString()) return fmtTime(d);
+      return date.toLocaleDateString([], {month:'short', day:'numeric'});
+    }
+
+    // ── State ─────────────────────────────────────────────────────────────────
+    let client      = null;
+    let myUserId    = '';
+    let myUserName  = '';
+    let convs       = [];          // array of conversation objects from server
+    let unreadMap   = {};          // convId → count
+    let activeConvId = null;
+    let nextCursor  = null;        // pagination cursor for active conv
+    let joinedConvs = new Set();   // conv IDs whose socket room we've joined
+    let typingDebounce = null;
+
+    // ── Connect ───────────────────────────────────────────────────────────────
+    async function connect() {
+      const serverUrl = $('serverUrl').value.trim();
+      const apiKey    = $('apiKey').value.trim();
+      const apiSecret = $('apiSecret').value.trim();
+      myUserId   = $('userId').value.trim()   || 'alice';
+      myUserName = $('userName').value.trim() || 'Alice';
+
+      if (!serverUrl || !apiKey || !apiSecret) {
+        return setStatus('<span class="err">Fill in Server URL, API Key, and API Secret.</span>');
+      }
+
+      $('connectBtn').disabled = true;
+      setStatus('Connecting…');
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const token = await signJWT({ id: myUserId, name: myUserName, iat: now, exp: now + 3600 }, apiSecret);
+        client = new RelayClient(serverUrl, apiKey);
+        await client.connectUser({ id: myUserId, name: myUserName }, token);
+
+        bindSocketEvents();
+        await loadConversations();
+
+        $('app').classList.add('visible');
+        $('disconnectBtn').style.display = '';
+        $('connectBtn').style.display = 'none';
+        setStatus(`<span class="ok">✓ Connected as ${esc(myUserName)} (${esc(myUserId)})</span>`);
+      } catch (e) {
+        setStatus(`<span class="err">Error: ${esc(e.message)}</span>`);
+        $('connectBtn').disabled = false;
+      }
+    }
+
+    async function disconnect() {
+      await client?.disconnectUser();
+      client = null; convs = []; unreadMap = {}; activeConvId = null;
+      nextCursor = null; joinedConvs.clear();
+      $('convList').innerHTML = '<div class="conv-empty">No conversations yet.<br>Start one with + New DM.</div>';
+      showNoConv();
+      $('app').classList.remove('visible');
+      $('connectBtn').style.display = '';
+      $('connectBtn').disabled = false;
+      $('disconnectBtn').style.display = 'none';
+      setStatus('Disconnected.');
+    }
+
+    // ── Conversation list ─────────────────────────────────────────────────────
+    async function loadConversations() {
+      try {
+        const res = await client._fetch('/v1/conversations');
+        convs = res.conversations || [];
+
+        // Load unread counts
+        try {
+          const ur = await client.getUnreadCounts();
+          unreadMap = ur.unread || {};
+        } catch (_) {}
+
+        renderConvList();
+      } catch (e) {
+        setStatus(`<span class="err">Failed to load conversations: ${esc(e.message)}</span>`);
+      }
+    }
+
+    function renderConvList() {
+      if (!convs.length) {
+        $('convList').innerHTML = '<div class="conv-empty">No conversations yet.<br>Start one with + New DM.</div>';
+        return;
+      }
+      $('convList').innerHTML = convs.map(c => convItemHtml(c)).join('');
+    }
+
+    function convItemHtml(c) {
+      const cid     = String(c._id);
+      const isGroup = c.type === 'group';
+      const name    = convName(c);
+      const initial = name[0]?.toUpperCase() || '?';
+      const preview = c.lastMessage?.text ? esc(c.lastMessage.text).slice(0, 60) : '<em>No messages yet</em>';
+      const time    = c.lastMessage?.sentAt ? fmtDate(c.lastMessage.sentAt) : '';
+      const count   = unreadMap[cid] || 0;
+      const isActive = cid === activeConvId;
+
+      return `
+        <div class="conv-item${isActive ? ' active' : ''}" data-conv-id="${esc(cid)}" onclick="openConversation('${esc(cid)}')">
+          <div class="conv-avatar${isGroup ? ' group' : ''}">${esc(initial)}</div>
+          <div class="conv-info">
+            <div class="conv-name-row">
+              <span class="conv-name">${esc(name)}</span>
+              <span class="conv-time">${esc(time)}</span>
+              <span class="unread-badge${count > 0 ? ' visible' : ''}" id="badge-${esc(cid)}">${count > 99 ? '99+' : count}</span>
+            </div>
+            <div class="conv-preview">
+              ${count > 0 ? '<span class="unread-dot"></span>' : ''}
+              ${preview}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function convName(c) {
+      if (c.name) return c.name;
+      if (c.type === 'group') return 'Group Chat';
+      const other = (c.participants || []).find(p => String(p) !== String(myUserId));
+      return other ? String(other) : 'Unknown';
+    }
+
+    // ── Open conversation ─────────────────────────────────────────────────────
+    async function openConversation(convId) {
+      if (activeConvId === convId) return;
+      activeConvId = convId;
+
+      // Update sidebar active state
+      document.querySelectorAll('.conv-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.convId === convId);
+      });
+
+      // Show message panel
+      $('noConv').style.display = 'none';
+      const activeEl = $('activeConv');
+      activeEl.style.display = 'flex';
+
+      // Update header
+      const conv = convs.find(c => String(c._id) === convId);
+      if (conv) updatePanelHeader(conv);
+
+      // Clear messages + reset cursor
+      $('messages').innerHTML = '<div class="empty-state">Loading…</div>';
+      $('typingIndicator').textContent = '';
+      nextCursor = null;
+      updateLoadMoreBar();
+
+      // Join socket room if not already joined
+      if (!joinedConvs.has(convId)) {
+        client._socket.emit('conversation:join', { conversationId: convId });
+        joinedConvs.add(convId);
+      }
+
+      // Load messages
+      try {
+        const res = await client._fetch(`/v1/conversations/${convId}/messages`);
+        nextCursor = res.nextCursor || null;
+        updateLoadMoreBar();
+        renderMessages(res.messages || []);
+        // Mark as read
+        client._socket.emit('message:read', { conversationId: convId });
+        setUnreadBadge(convId, 0);
+      } catch (e) {
+        $('messages').innerHTML = `<div class="empty-state" style="color:var(--danger)">Failed to load messages</div>`;
+      }
+    }
+
+    function updatePanelHeader(conv) {
+      const isGroup = conv.type === 'group';
+      const name    = convName(conv);
+      const avatar  = $('phAvatar');
+      avatar.textContent = name[0]?.toUpperCase() || '?';
+      avatar.className   = `ph-avatar${isGroup ? ' group' : ''}`;
+      $('phName').textContent = name;
+      const parts = (conv.participants || []).filter(p => String(p) !== String(myUserId));
+      $('phSub').textContent  = isGroup ? `${(conv.participants||[]).length} members` : '';
+    }
+
+    function showNoConv() {
+      $('noConv').style.display = '';
+      $('activeConv').style.display = 'none';
+    }
+
+    // ── Message rendering ─────────────────────────────────────────────────────
+    function renderMessages(msgs) {
+      const c = $('messages');
+      c.innerHTML = '';
+      if (!msgs.length) {
+        c.innerHTML = '<div class="empty-state">No messages yet. Say hello!</div>';
+        return;
+      }
+      msgs.forEach(m => appendMessage(m));
+      scrollToBottom();
+    }
+
+    function appendMessage(msg, insertBeforeEl = null) {
+      const c = $('messages');
+      const empty = c.querySelector('.empty-state');
+      if (empty) empty.remove();
+      if (c.querySelector(`[data-id="${msg._id}"]`)) return;
+
+      const isOwn = String(msg.senderId) === String(myUserId);
+      const el    = document.createElement('div');
+      el.className   = `msg ${isOwn ? 'own' : 'other'}`;
+      el.dataset.id  = msg._id;
+
+      el.innerHTML = `
+        ${!isOwn ? `<div class="msg-sender">${esc(String(msg.senderId))}</div>` : ''}
+        <div class="msg-bubble">${esc(msg.text)}</div>
+        <span class="msg-time">${fmtTime(msg.createdAt)}</span>
+      `;
+
+      if (insertBeforeEl) {
+        c.insertBefore(el, insertBeforeEl);
+      } else {
+        c.appendChild(el);
+      }
+    }
+
+    function scrollToBottom() {
+      const c = $('messages');
+      c.scrollTop = c.scrollHeight;
+    }
+
+    // ── Load More ─────────────────────────────────────────────────────────────
+    async function loadMore() {
+      if (!nextCursor || !activeConvId) return;
+      const btn = $('loadMoreBtn');
+      btn.disabled = true;
+      btn.textContent = 'Loading…';
+      try {
+        const res = await client._fetch(
+          `/v1/conversations/${activeConvId}/messages?before=${encodeURIComponent(nextCursor)}`
+        );
+        nextCursor = res.nextCursor || null;
+        const c = $('messages');
+        const savedHeight = c.scrollHeight;
+        const firstMsg = c.querySelector('[data-id]');
+        [...(res.messages || [])].reverse().forEach(m => appendMessage(m, firstMsg));
+        c.scrollTop = c.scrollHeight - savedHeight;
+        updateLoadMoreBar();
+      } catch (e) {
+        setStatus(`<span class="err">Load failed: ${esc(e.message)}</span>`);
+      } finally {
+        btn.disabled = false;
+        if (nextCursor) btn.textContent = 'Load older messages';
+      }
+    }
+
+    function updateLoadMoreBar() {
+      $('loadMoreBar').style.display = nextCursor ? '' : 'none';
+    }
+
+    // ── Send ──────────────────────────────────────────────────────────────────
+    async function sendMessage() {
+      const ta   = $('msgInput');
+      const text = ta.value.trim();
+      if (!text || !activeConvId) return;
+      ta.value = '';
+      autoResize(ta);
+      try {
+        client._socket.emit('message:send', { conversationId: activeConvId, text });
+      } catch (e) {
+        setStatus(`<span class="err">Send failed: ${esc(e.message)}</span>`);
+      }
+    }
+
+    function markRead() {
+      if (!activeConvId) return;
+      client._socket.emit('message:read', { conversationId: activeConvId });
+      setUnreadBadge(activeConvId, 0);
+    }
+
+    // ── Typing ────────────────────────────────────────────────────────────────
+    function onInput() {
+      autoResize($('msgInput'));
+      if (!activeConvId) return;
+      client._socket.emit('typing:start', { conversationId: activeConvId });
+      clearTimeout(typingDebounce);
+      typingDebounce = setTimeout(() => {
+        client._socket.emit('typing:stop', { conversationId: activeConvId });
+      }, 2000);
+    }
+    function onBlur() {
+      clearTimeout(typingDebounce);
+      if (activeConvId) client._socket.emit('typing:stop', { conversationId: activeConvId });
+    }
+    function onKeyDown(e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    }
+    function autoResize(ta) {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight, 100) + 'px';
+    }
+
+    // ── Unread badges ─────────────────────────────────────────────────────────
+    function setUnreadBadge(convId, count) {
+      unreadMap[convId] = count;
+      const badge = $(`badge-${convId}`);
+      if (!badge) return;
+      badge.textContent = count > 99 ? '99+' : count;
+      badge.classList.toggle('visible', count > 0);
+
+      // Refresh the conv-preview unread dot
+      const item = document.querySelector(`.conv-item[data-conv-id="${convId}"] .conv-preview`);
+      if (item) {
+        const dot = item.querySelector('.unread-dot');
+        if (count > 0 && !dot) {
+          item.insertAdjacentHTML('afterbegin', '<span class="unread-dot"></span>');
+        } else if (count === 0 && dot) {
+          dot.remove();
+        }
+      }
+    }
+
+    function updateConvPreview(convId, text, time) {
+      const item = document.querySelector(`.conv-item[data-conv-id="${convId}"] .conv-preview`);
+      if (item) {
+        const dot = item.querySelector('.unread-dot');
+        item.innerHTML = (dot ? '<span class="unread-dot"></span>' : '') + esc(text).slice(0, 60);
+      }
+      const timeEl = document.querySelector(`.conv-item[data-conv-id="${convId}"] .conv-time`);
+      if (timeEl && time) timeEl.textContent = fmtDate(time);
+    }
+
+    // ── Socket events ─────────────────────────────────────────────────────────
+    function bindSocketEvents() {
+      const socket = client._socket;
+
+      socket.on('message:new', (data) => {
+        const msg   = data.message;
+        const convId = String(msg.conversationId);
+
+        // Update conversation preview in sidebar
+        updateConvPreview(convId, msg.text, msg.createdAt);
+
+        if (convId === activeConvId) {
+          appendMessage(msg);
+          scrollToBottom();
+          // Auto-ack delivery
+          socket.emit('message:ack', { conversationId: convId, messageId: String(msg._id) });
+        }
+      });
+
+      socket.on('unread:update', ({ conversationId, count }) => {
+        const cid = String(conversationId);
+        if (cid !== activeConvId) {
+          setUnreadBadge(cid, count);
+        }
+      });
+
+      socket.on('typing:update', (data) => {
+        const convId = String(data.conversationId);
+        if (convId !== activeConvId) return;
+        if (String(data.userId) === String(myUserId)) return;
+        $('typingIndicator').textContent = data.isTyping ? `${esc(String(data.userId))} is typing…` : '';
+      });
+
+      socket.on('messages:catchup', (data) => {
+        const convId = String(data.conversationId);
+        if (convId !== activeConvId || !data.messages.length) return;
+        const c = $('messages');
+        const sep = document.createElement('div');
+        sep.className = 'catchup-sep';
+        sep.textContent = data.hasMore
+          ? `${data.messages.length}+ missed messages`
+          : `${data.messages.length} missed message${data.messages.length > 1 ? 's' : ''} delivered`;
+        c.appendChild(sep);
+        data.messages.forEach(m => appendMessage(m));
+        scrollToBottom();
+      });
+
+      socket.on('error', (data) => {
+        setStatus(`<span class="err">[${esc(data.code||'ERROR')}] ${esc(data.message)}</span>`);
+      });
+
+      client.on('unread.update', ({ conversationId, count }) => {
+        const cid = String(conversationId);
+        if (cid !== activeConvId) setUnreadBadge(cid, count);
+      });
+    }
+
+    // ── New DM modal ──────────────────────────────────────────────────────────
+    function openDmModal()  { $('dmModal').classList.add('open'); $('dmUserId').focus(); }
+    function closeDmModal() { $('dmModal').classList.remove('open'); $('dmUserId').value = ''; }
+
+    async function createDm() {
+      const targetId = $('dmUserId').value.trim();
+      if (!targetId) return;
+      closeDmModal();
+      setStatus('Opening DM…');
+      try {
+        const ch  = client.channel({ members: [myUserId, targetId] });
+        const res = await ch.watch();
+        const convId = String(res.conversation._id);
+
+        // Refresh conversation list and open the new conv
+        await loadConversations();
+        await openConversation(convId);
+        setStatus(`<span class="ok">✓ DM opened with ${esc(targetId)}</span>`);
+      } catch (e) {
+        setStatus(`<span class="err">DM failed: ${esc(e.message)}</span>`);
+      }
+    }
+  </script>
+</body>
+</html>

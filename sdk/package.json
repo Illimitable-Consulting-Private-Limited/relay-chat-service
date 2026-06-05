@@ -1,0 +1,29 @@
+{
+  "name": "@illimitable-consulting/relay-client",
+  "version": "1.0.1",
+  "description": "Client SDK for the Relay self-hosted chat service",
+  "main": "relay-client.js",
+  "types": "relay-client.d.ts",
+  "files": [
+    "relay-client.js",
+    "relay-client.d.ts",
+    "README.md"
+  ],
+  "license": "MIT",
+  "author": "Illimitable Consulting Private Limited",
+  "keywords": [
+    "chat",
+    "messaging",
+    "realtime",
+    "self-hosted",
+    "socket.io",
+    "relay"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/illimitable-consulting-private-limited/relay-chat-service.git"
+  },
+  "peerDependencies": {
+    "socket.io-client": "^4.0.0"
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+uploads/
+dist/
+test/
+demo/
+coverage/
+logs/
+*.log
+.git/
+.gitignore
+todo.txt
+.claude/

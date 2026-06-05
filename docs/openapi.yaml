@@ -1,0 +1,2156 @@
+openapi: 3.0.3
+info:
+  title: Relay Chat Service API
+  version: "2.0"
+  description: |
+    Relay is a self-hosted, multi-tenant real-time chat service.
+    Every request is scoped to a **tenant** (your application).
+    Three separate authentication layers protect different API surfaces:
+
+    | Layer | Who calls it | How to authenticate |
+    |---|---|---|
+    | **Admin API** | Relay operator | `X-Relay-Admin-Key` header |
+    | **Tenant Self-Service API** | Your backend (per-tenant management) | `X-Relay-Api-Key` + `X-Relay-Api-Secret` headers |
+    | **Chat API** | Your frontend / mobile app | `Authorization: Bearer <userJwt>` + `X-Relay-Api-Key` |
+    | **Operator Dashboard API** | Built-in admin UI | `Authorization: Bearer <operatorJwt>` |
+
+    ### User JWT format
+
+    User JWTs are signed by **your backend** using the tenant's `apiSecret`.
+    The `sub` claim becomes the user ID inside Relay.
+
+    ```js
+    const jwt = require('jsonwebtoken');
+    const token = jwt.sign(
+      { sub: 'user-123', name: 'Alice' },
+      process.env.RELAY_API_SECRET,
+      { expiresIn: '1h' }
+    );
+    ```
+
+    See **[docs/sdk-guide.md](sdk-guide.md)** for a full integration walkthrough.
+    See **[docs/socket-events.md](socket-events.md)** for the Socket.io event reference.
+
+contact:
+  name: Illimitable Consulting
+  url: https://illimitable.consulting
+
+servers:
+  - url: http://localhost:3001
+    description: Local development
+  - url: https://relay.yourhost.com
+    description: Production (replace with your deployment URL)
+
+tags:
+  - name: Health
+    description: Service health and dependency status
+  - name: Admin — Tenant Management
+    description: |
+      Provisioning and management of tenants. Protected by `X-Relay-Admin-Key`.
+      Only the Relay operator should call these endpoints.
+  - name: Tenant Self-Service
+    description: |
+      Tenant-managed account settings — name, allowed origins, webhooks, and
+      storage configuration. Authenticated with `X-Relay-Api-Key` +
+      `X-Relay-Api-Secret`. No admin key required.
+  - name: Chat — Conversations
+    description: |
+      Create and list DM conversations. Authenticated with a user JWT
+      (`Authorization: Bearer <token>`) plus `X-Relay-Api-Key`.
+  - name: Chat — Messages
+    description: Edit, delete, react, and forward messages.
+  - name: Chat — Groups
+    description: Create group conversations and manage membership.
+  - name: Chat — Blocks
+    description: Block and unblock users within a tenant.
+  - name: Chat — Upload
+    description: |
+      Upload file attachments. Returns an `attachment` descriptor that can be
+      passed to `message:send` (Socket.io) or `channel.sendMessage` (SDK).
+  - name: Operator Dashboard
+    description: |
+      API backing the built-in operator web UI at `/admin`.
+      Authenticated with an operator JWT obtained from `/admin/api/auth/login`.
+      Rate-limited to 30 requests per IP per 15 minutes.
+
+# ── Security schemes ──────────────────────────────────────────────────────────
+
+components:
+  securitySchemes:
+    AdminKey:
+      type: apiKey
+      in: header
+      name: X-Relay-Admin-Key
+      description: Secret key protecting admin endpoints. Set via `RELAY_ADMIN_KEY` env var.
+
+    TenantApiKey:
+      type: apiKey
+      in: header
+      name: X-Relay-Api-Key
+      description: Public tenant identifier. Safe to include in frontend code.
+
+    TenantApiSecret:
+      type: apiKey
+      in: header
+      name: X-Relay-Api-Secret
+      description: |
+        Tenant secret for self-service management requests.
+        **Never expose this in frontend code.** Use only in your backend.
+
+    UserJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT signed by the tenant's backend using the tenant's `apiSecret`.
+        Payload: `{ sub: "<userId>", name: "<displayName>" }`.
+
+    OperatorJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by `POST /admin/api/auth/login`. Expires after 8 hours.
+
+# ── Reusable schemas ──────────────────────────────────────────────────────────
+
+  schemas:
+
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          example: name is required.
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        details:
+          type: array
+          items:
+            type: string
+          description: Present on validation errors only.
+
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          example: 664f1a2b3c4d5e6f7a8b9c0d
+        name:
+          type: string
+          example: My Application
+        apiKey:
+          type: string
+          example: a1b2c3d4e5f6g7h8
+        active:
+          type: boolean
+          example: true
+        allowedOrigins:
+          type: array
+          items:
+            type: string
+          example: ["https://app.example.com"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TenantWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Tenant'
+        - type: object
+          properties:
+            apiSecret:
+              type: string
+              description: |
+                Returned **only once** — at provisioning or after secret rotation.
+                Store it securely; it cannot be retrieved again.
+              example: 9f8e7d6c5b4a3210fedcba9876543210abcdef01234567890abcdef012345678
+
+    Conversation:
+      type: object
+      properties:
+        _id:
+          type: string
+          example: 664f1a2b3c4d5e6f7a8b9c0e
+        tenantId:
+          type: string
+        type:
+          type: string
+          enum: [dm, group]
+        name:
+          type: string
+          nullable: true
+          description: Display name — groups only.
+        createdBy:
+          type: string
+          nullable: true
+          description: User ID of creator — groups only.
+        participants:
+          type: array
+          items:
+            type: string
+        lastMessage:
+          type: object
+          nullable: true
+          properties:
+            text:
+              type: string
+            sentAt:
+              type: string
+              format: date-time
+            sentBy:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Message:
+      type: object
+      properties:
+        _id:
+          type: string
+          example: 664f1a2b3c4d5e6f7a8b9c0f
+        tenantId:
+          type: string
+        conversationId:
+          type: string
+        senderId:
+          type: string
+        text:
+          type: string
+          nullable: true
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        edits:
+          type: array
+          items:
+            type: object
+            properties:
+              text:
+                type: string
+              editedAt:
+                type: string
+                format: date-time
+        readBy:
+          type: array
+          items:
+            type: object
+            properties:
+              userId:
+                type: string
+              readAt:
+                type: string
+                format: date-time
+        reactions:
+          type: array
+          items:
+            type: object
+            properties:
+              emoji:
+                type: string
+              userId:
+                type: string
+              reactedAt:
+                type: string
+                format: date-time
+        replyTo:
+          type: object
+          nullable: true
+          properties:
+            messageId:
+              type: string
+            senderId:
+              type: string
+            text:
+              type: string
+        mentions:
+          type: array
+          items:
+            type: string
+          description: User IDs explicitly @mentioned in this message.
+        forwardedFrom:
+          type: object
+          nullable: true
+          properties:
+            messageId:
+              type: string
+            conversationId:
+              type: string
+            senderId:
+              type: string
+        linkPreviews:
+          type: array
+          items:
+            type: object
+            properties:
+              url:
+                type: string
+              title:
+                type: string
+              description:
+                type: string
+              imageUrl:
+                type: string
+        deleted:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Attachment:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://relay.yourhost.com/uploads/abc123/file.pdf
+        key:
+          type: string
+          description: Storage key (local path or S3 key).
+        name:
+          type: string
+          example: report.pdf
+        size:
+          type: integer
+          example: 204800
+        mimeType:
+          type: string
+          example: application/pdf
+
+    Webhook:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://yourapp.com/relay-webhooks
+        events:
+          type: array
+          items:
+            type: string
+            enum: [message.new, message.updated, member.added, member.removed]
+
+    WebhookWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Webhook'
+        - type: object
+          properties:
+            secret:
+              type: string
+              description: HMAC-SHA256 signing secret — returned only at registration time.
+              example: a3f9b2c1d4e5f6789abcdef0123456789abcdef0123456789abcdef012345678
+
+    UsageMetrics:
+      type: object
+      properties:
+        mau:
+          type: integer
+          description: Monthly active users (unique users with a socket connection in the last 30 days).
+          example: 47
+        totalMessages30d:
+          type: integer
+          example: 2341
+        messageVolume:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Per-day message counts keyed by YYYY-MM-DD.
+          example: { "2026-05-01": 83, "2026-05-02": 112 }
+        activeConnections:
+          type: integer
+          description: Current live socket connections (per-process in single-process mode).
+          example: 12
+
+    StorageConfig:
+      type: object
+      properties:
+        backend:
+          type: string
+          enum: [local, s3]
+          example: s3
+        s3Bucket:
+          type: string
+          nullable: true
+          example: my-relay-bucket
+        s3Region:
+          type: string
+          nullable: true
+          example: us-east-1
+        s3Endpoint:
+          type: string
+          nullable: true
+          description: Custom endpoint for MinIO, Cloudflare R2, etc.
+        s3AccessKeyId:
+          type: string
+          nullable: true
+        s3PublicUrlPrefix:
+          type: string
+          nullable: true
+          description: CDN or vanity domain prefix for file URLs.
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+
+paths:
+
+  # ── Health ─────────────────────────────────────────────────────────────────
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      description: |
+        Checks connectivity to MongoDB and Redis. Returns `200 ok` if all
+        dependencies are reachable, `503 degraded` if any are down.
+        No authentication required.
+      operationId: getHealth
+      responses:
+        "200":
+          description: All dependencies healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  service:
+                    type: string
+                    example: relay
+                  timestamp:
+                    type: string
+                    format: date-time
+                  checks:
+                    type: object
+                    properties:
+                      mongodb:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            enum: [ok, error]
+                          responseTimeMs:
+                            type: integer
+                      redis:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            enum: [ok, error, disabled]
+                          responseTimeMs:
+                            type: integer
+        "503":
+          description: One or more dependencies unreachable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [degraded]
+                  service:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+                  checks:
+                    type: object
+
+  # ── Admin — Tenant Management ───────────────────────────────────────────────
+
+  /v1/tenants:
+    post:
+      tags: [Admin — Tenant Management]
+      summary: Provision a new tenant
+      description: |
+        Creates a new tenant (application) on this Relay deployment.
+        The `apiSecret` is returned **only in this response** — store it
+        securely. The tenant's backend will use it to sign user JWTs.
+      operationId: createTenant
+      security:
+        - AdminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                  example: My Application
+                allowedOrigins:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                  description: |
+                    Optional CORS origin allowlist. Normalised to
+                    `scheme://host[:port]` (path and query stripped).
+                  example: ["https://app.example.com"]
+      responses:
+        "201":
+          description: Tenant provisioned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/TenantWithSecret'
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          description: Admin key missing or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      tags: [Admin — Tenant Management]
+      summary: List all tenants
+      description: Returns all tenants — name, apiKey, status. No secrets.
+      operationId: listTenants
+      security:
+        - AdminKey: []
+      responses:
+        "200":
+          description: Tenant list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tenant'
+        "401":
+          description: Admin key missing or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/tenants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: MongoDB ObjectId of the tenant.
+        example: 664f1a2b3c4d5e6f7a8b9c0d
+
+    get:
+      tags: [Admin — Tenant Management]
+      summary: Get a single tenant
+      operationId: getTenant
+      security:
+        - AdminKey: []
+      responses:
+        "200":
+          description: Tenant record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+        "401":
+          description: Admin key missing or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    patch:
+      tags: [Admin — Tenant Management]
+      summary: Update a tenant
+      description: Update name, active status, or allowed CORS origins.
+      operationId: updateTenant
+      security:
+        - AdminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                  example: New App Name
+                active:
+                  type: boolean
+                  description: Set to `false` to disable the tenant without deleting data.
+                  example: false
+                allowedOrigins:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                  example: ["https://app.example.com"]
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+        "400":
+          description: Validation error or nothing to update
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [Admin — Tenant Management]
+      summary: Permanently delete a tenant and all their data (GDPR)
+      description: |
+        Hard-deletes all conversations, messages, user state, and the tenant
+        record. Active socket connections are gracefully disconnected first.
+        **This action is irreversible.**
+      operationId: deleteTenant
+      security:
+        - AdminKey: []
+      responses:
+        "200":
+          description: Tenant deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+                    example: true
+                  id:
+                    type: string
+                  name:
+                    type: string
+                  deletedCounts:
+                    type: object
+                    properties:
+                      messages:
+                        type: integer
+                      conversations:
+                        type: integer
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/tenants/{id}/usage:
+    get:
+      tags: [Admin — Tenant Management]
+      summary: Get usage metrics for a tenant
+      operationId: getTenantUsage
+      security:
+        - AdminKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Usage metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usage:
+                    allOf:
+                      - $ref: '#/components/schemas/UsageMetrics'
+                      - type: object
+                        properties:
+                          tenantId:
+                            type: string
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/tenants/{id}/rotate-secret:
+    post:
+      tags: [Admin — Tenant Management]
+      summary: Rotate a tenant's API secret
+      description: |
+        Generates a new `apiSecret` and immediately invalidates the old one.
+        The new secret is returned **only in this response** — store it now.
+        Existing socket sessions authenticated with the old secret continue
+        working until they disconnect. All new connections must use the new secret.
+      operationId: rotateTenantSecret
+      security:
+        - AdminKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: New secret — save immediately
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/TenantWithSecret'
+        "404":
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/tenants/{id}/webhook:
+    get:
+      tags: [Admin — Tenant Management]
+      summary: View a tenant's webhook config (admin)
+      operationId: adminGetTenantWebhook
+      security:
+        - AdminKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Webhook config (no secret)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/Webhook'
+        "404":
+          description: Tenant not found or no webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [Admin — Tenant Management]
+      summary: Remove a tenant's webhook (admin)
+      operationId: adminDeleteTenantWebhook
+      security:
+        - AdminKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Webhook removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+        "404":
+          description: Tenant not found or no webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── Tenant Self-Service ─────────────────────────────────────────────────────
+
+  /v1/account:
+    get:
+      tags: [Tenant Self-Service]
+      summary: View own tenant record
+      description: Returns the tenant's own record. `apiSecret` is never included.
+      operationId: getAccount
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Tenant record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+        "401":
+          description: Missing or invalid API key / secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    patch:
+      tags: [Tenant Self-Service]
+      summary: Update account name and/or allowed CORS origins
+      description: |
+        At least one of `name` or `allowedOrigins` must be provided.
+        `allowedOrigins` replaces the current list — pass `[]` to clear all
+        tenant-specific origins. Origins are normalised to
+        `scheme://host[:port]` (path and query stripped).
+        Up to 20 origins. Changes propagate within 5 minutes (in-memory cache TTL).
+      operationId: updateAccount
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                  example: My App (Renamed)
+                allowedOrigins:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                  example: ["https://app.example.com", "https://staging.example.com"]
+      responses:
+        "200":
+          description: Updated tenant record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+        "400":
+          description: Validation error or no recognised fields provided
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/account/usage:
+    get:
+      tags: [Tenant Self-Service]
+      summary: View usage metrics
+      operationId: getAccountUsage
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Usage metrics for the last 30 days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usage:
+                    $ref: '#/components/schemas/UsageMetrics'
+
+  /v1/account/webhook:
+    post:
+      tags: [Tenant Self-Service]
+      summary: Register a webhook
+      description: |
+        Registers a webhook endpoint and generates a signing secret.
+        The secret is returned **only in this response** — rotate by deleting
+        and re-registering.
+      operationId: registerWebhook
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                  example: https://yourapp.com/relay-webhooks
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: string
+                    enum: [message.new, message.updated, member.added, member.removed]
+                  example: ["message.new", "member.added"]
+      responses:
+        "201":
+          description: Webhook registered — secret shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/WebhookWithSecret'
+        "400":
+          description: Invalid URL or unknown event type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    patch:
+      tags: [Tenant Self-Service]
+      summary: Update webhook URL and/or events (secret unchanged)
+      operationId: updateWebhook
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: string
+                    enum: [message.new, message.updated, member.added, member.removed]
+      responses:
+        "200":
+          description: Updated webhook config (no secret)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/Webhook'
+        "404":
+          description: No webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      tags: [Tenant Self-Service]
+      summary: View webhook config
+      description: Returns URL and events. Signing secret is never returned.
+      operationId: getWebhook
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Webhook config
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/Webhook'
+        "404":
+          description: No webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [Tenant Self-Service]
+      summary: Remove webhook
+      description: No further deliveries will be attempted after deletion.
+      operationId: deleteWebhook
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Webhook removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+        "404":
+          description: No webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/account/storage:
+    post:
+      tags: [Tenant Self-Service]
+      summary: Configure file storage backend
+      description: |
+        Switch between `local` filesystem storage (default) and S3-compatible
+        object storage (AWS S3, MinIO, Cloudflare R2, etc.).
+        For `s3`, `s3Bucket`, `s3AccessKeyId`, and `s3SecretAccessKey` are required.
+      operationId: configureStorage
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [backend]
+              properties:
+                backend:
+                  type: string
+                  enum: [local, s3]
+                s3Bucket:
+                  type: string
+                  maxLength: 128
+                  example: my-relay-uploads
+                s3Region:
+                  type: string
+                  maxLength: 64
+                  example: us-east-1
+                s3Endpoint:
+                  type: string
+                  maxLength: 512
+                  description: Custom endpoint for MinIO / R2. Omit for AWS S3.
+                s3AccessKeyId:
+                  type: string
+                  maxLength: 256
+                s3SecretAccessKey:
+                  type: string
+                  maxLength: 512
+                  description: Stored encrypted in MongoDB. Never returned in GET responses.
+                s3PublicUrlPrefix:
+                  type: string
+                  maxLength: 512
+                  description: CDN / vanity domain prefix for generated file URLs.
+      responses:
+        "200":
+          description: Storage config updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    $ref: '#/components/schemas/StorageConfig'
+        "400":
+          description: Invalid backend or missing S3 fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      tags: [Tenant Self-Service]
+      summary: View storage config
+      description: Returns the current storage config. `s3SecretAccessKey` is never returned.
+      operationId: getStorage
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Storage config
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    $ref: '#/components/schemas/StorageConfig'
+
+    delete:
+      tags: [Tenant Self-Service]
+      summary: Reset to local storage
+      operationId: resetStorage
+      security:
+        - TenantApiKey: []
+          TenantApiSecret: []
+      responses:
+        "200":
+          description: Storage reset to local
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    $ref: '#/components/schemas/StorageConfig'
+
+  # ── Chat — Conversations ────────────────────────────────────────────────────
+
+  /v1/conversations:
+    get:
+      tags: [Chat — Conversations]
+      summary: List conversations
+      description: |
+        Lists all conversations (DMs and groups) the current user participates
+        in, sorted by most recent activity.
+      operationId: listConversations
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      responses:
+        "200":
+          description: Conversation list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Conversation'
+        "401":
+          description: Missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags: [Chat — Conversations]
+      summary: Find or create a 1-on-1 DM
+      description: |
+        Finds an existing DM between the current user and the recipient, or
+        creates one. Returns `200` if the conversation already exists, `201`
+        if it was created.
+        Returns `403` if either participant has blocked the other.
+      operationId: findOrCreateDm
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipientId]
+              properties:
+                recipientId:
+                  type: string
+                  maxLength: 256
+                  example: user-456
+      responses:
+        "200":
+          description: Existing DM conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversation:
+                    $ref: '#/components/schemas/Conversation'
+        "201":
+          description: New DM conversation created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversation:
+                    $ref: '#/components/schemas/Conversation'
+        "400":
+          description: Self-DM or validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Blocked by or has blocked the recipient
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/conversations/unread:
+    get:
+      tags: [Chat — Conversations]
+      summary: Get unread counts
+      description: |
+        Returns per-conversation unread message counts and unread mention counts
+        for the current user.
+      operationId: getUnreadCounts
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      responses:
+        "200":
+          description: Unread counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    description: Unread message count per conversationId.
+                    example: { "664f...": 3, "664e...": 1 }
+                  total:
+                    type: integer
+                    description: Sum of all unread message counts.
+                    example: 4
+                  mentions:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    description: Unread @mention count per conversationId.
+                  totalMentions:
+                    type: integer
+
+  /v1/conversations/{id}:
+    get:
+      tags: [Chat — Conversations]
+      summary: Get a single conversation
+      description: Returns the conversation if the user is a participant.
+      operationId: getConversation
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 664f1a2b3c4d5e6f7a8b9c0e
+      responses:
+        "200":
+          description: Conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversation:
+                    $ref: '#/components/schemas/Conversation'
+        "404":
+          description: Not found or user is not a participant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/conversations/{id}/messages:
+    get:
+      tags: [Chat — Conversations]
+      summary: Get paginated message history
+      description: |
+        Returns messages newest-first. Use `nextCursor` as the `before` param
+        in subsequent requests to load older pages. `nextCursor` is `null`
+        when the beginning of history has been reached.
+      operationId: getMessages
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Conversation ID
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: ISO timestamp cursor returned as `nextCursor` from a prior call.
+      responses:
+        "200":
+          description: Message page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  nextCursor:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Pass as `before` to load the next (older) page. Null at start of history.
+        "404":
+          description: Conversation not found or user not a participant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── Chat — Messages ─────────────────────────────────────────────────────────
+
+  /v1/messages/{id}:
+    put:
+      tags: [Chat — Messages]
+      summary: Edit a message
+      description: |
+        Edit the text of a message you sent. The previous text is saved to
+        the `edits` array before being overwritten. Deleted messages cannot
+        be edited.
+      operationId: editMessage
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+      responses:
+        "200":
+          description: Updated message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    $ref: '#/components/schemas/Message'
+        "404":
+          description: Message not found or you are not the sender
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [Chat — Messages]
+      summary: Delete a message (hard delete)
+      description: |
+        Permanently removes the message. Only the sender can delete their own
+        messages. A `message:deleted` Socket.io event is broadcast to all
+        conversation participants.
+      operationId: deleteMessage
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Message deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+                  messageId:
+                    type: string
+        "404":
+          description: Message not found or you are not the sender
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/messages/{id}/reactions:
+    post:
+      tags: [Chat — Messages]
+      summary: Toggle a reaction
+      description: |
+        Adds or removes an emoji reaction on a message. If the caller already
+        has this emoji on the message it is removed; otherwise added. Any
+        conversation participant may react. Deleted messages cannot be reacted to.
+        A `message:reaction` Socket.io event is broadcast to the conversation room.
+      operationId: toggleReaction
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emoji]
+              properties:
+                emoji:
+                  type: string
+                  maxLength: 20
+                  example: "👍"
+      responses:
+        "200":
+          description: Updated message with new reactions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    $ref: '#/components/schemas/Message'
+        "404":
+          description: Message not found or user not a participant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/messages/{id}/forward:
+    post:
+      tags: [Chat — Messages]
+      summary: Forward a message to another conversation
+      description: |
+        Copies the message's text and attachments into the target conversation.
+        The forwarded copy carries a `forwardedFrom` field for client rendering.
+        The caller must be a participant in both conversations.
+        Returns `403` if the caller is blocked by a recipient in a DM target.
+      operationId: forwardMessage
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toConversationId]
+              properties:
+                toConversationId:
+                  type: string
+                  maxLength: 24
+                  example: 664f1a2b3c4d5e6f7a8b9c0a
+      responses:
+        "201":
+          description: Forwarded message created in target conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    $ref: '#/components/schemas/Message'
+        "403":
+          description: Blocked by a recipient in the target DM
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Source or target conversation not found or access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── Chat — Groups ───────────────────────────────────────────────────────────
+
+  /v1/groups:
+    post:
+      tags: [Chat — Groups]
+      summary: Create a group conversation
+      description: |
+        Creates a new group. The calling user is automatically included in
+        addition to the supplied `memberIds`. At least one `memberIds` entry
+        is required (so minimum 2 total participants).
+      operationId: createGroup
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, memberIds]
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                  example: Design Team
+                memberIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: string
+                  example: ["user-456", "user-789"]
+      responses:
+        "201":
+          description: Group created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group:
+                    $ref: '#/components/schemas/Conversation'
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/groups/{id}:
+    get:
+      tags: [Chat — Groups]
+      summary: Get a group conversation
+      operationId: getGroup
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Group
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group:
+                    $ref: '#/components/schemas/Conversation'
+        "404":
+          description: Group not found or user not a member
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/groups/{id}/members:
+    patch:
+      tags: [Chat — Groups]
+      summary: Add or remove group members
+      description: |
+        **Add** — any member can add new participants.
+
+        **Remove** — any member can remove themselves (leave). Only the group
+        creator can remove other members.
+
+        A group must retain at least 2 participants at all times. A
+        `group:member:updated` Socket.io event is broadcast to the group room.
+      operationId: updateGroupMembers
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                add:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
+                  example: ["user-999"]
+                remove:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
+                  example: ["user-456"]
+      responses:
+        "200":
+          description: Updated group with applied changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group:
+                    $ref: '#/components/schemas/Conversation'
+                  added:
+                    type: array
+                    items:
+                      type: string
+                  removed:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          description: Would drop below 2 participants or no users specified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Only the group creator can remove other members
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Group not found or user not a member
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── Chat — Blocks ───────────────────────────────────────────────────────────
+
+  /v1/blocks:
+    get:
+      tags: [Chat — Blocks]
+      summary: List blocked users
+      operationId: listBlocks
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      responses:
+        "200":
+          description: List of blocked users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  blocks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        userId:
+                          type: string
+                        blockedAt:
+                          type: string
+                          format: date-time
+
+    post:
+      tags: [Chat — Blocks]
+      summary: Block a user
+      description: |
+        Idempotent — blocking an already-blocked user returns `200`. Once
+        blocked, neither party can create a DM with the other, and messages
+        sent by the blocked user in existing DMs are silently dropped
+        (the sender receives no error so the block is not leaked).
+        Does not affect group conversations.
+      operationId: blockUser
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  maxLength: 256
+                  example: user-456
+      responses:
+        "200":
+          description: User blocked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  blocked:
+                    type: boolean
+                  userId:
+                    type: string
+        "400":
+          description: Cannot block yourself
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/blocks/{userId}:
+    delete:
+      tags: [Chat — Blocks]
+      summary: Unblock a user
+      description: Idempotent — unblocking a non-blocked user returns `200`.
+      operationId: unblockUser
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: user-456
+      responses:
+        "200":
+          description: User unblocked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  blocked:
+                    type: boolean
+                    example: false
+                  userId:
+                    type: string
+
+  # ── Chat — Upload ───────────────────────────────────────────────────────────
+
+  /v1/upload:
+    post:
+      tags: [Chat — Upload]
+      summary: Upload a file attachment
+      description: |
+        Uploads a file and returns an `attachment` descriptor to pass to
+        `channel.sendMessage({ attachments: [attachment] })`.
+
+        **Allowed types:** images (JPEG, PNG, GIF, WebP, SVG, AVIF), PDF,
+        plain text, ZIP, Word (`.doc`/`.docx`), Excel (`.xls`/`.xlsx`).
+
+        **Max file size:** configurable via `UPLOAD_MAX_FILE_SIZE_MB` (default 10 MB).
+
+        The file is stored on the tenant's configured storage backend
+        (local filesystem or S3).
+
+        > **React Native:** Do NOT set `Content-Type` manually. Build
+        > `FormData` with `{ uri, name, type }` and let RN set the
+        > multipart boundary. See `docs/react-native.md`.
+      operationId: uploadFile
+      security:
+        - UserJwt: []
+          TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: File uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attachment:
+                    $ref: '#/components/schemas/Attachment'
+        "400":
+          description: Unsupported file type or no file provided
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "413":
+          description: File exceeds the configured size limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── Operator Dashboard ──────────────────────────────────────────────────────
+
+  /admin/api/auth/login:
+    post:
+      tags: [Operator Dashboard]
+      summary: Operator login
+      description: |
+        Authenticates a Relay operator and returns a JWT (8-hour expiry).
+        Rate-limited to 10 attempts per IP per 15 minutes.
+        Returns the same `401` for wrong email AND wrong password to prevent
+        user enumeration.
+      operationId: operatorLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: admin@example.com
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: Authenticated — JWT returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: JWT. Include as `Authorization: Bearer <token>` on subsequent requests.
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "429":
+          description: Too many login attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/api/tenants:
+    get:
+      tags: [Operator Dashboard]
+      summary: List all tenants (operator)
+      operationId: dashboardListTenants
+      security:
+        - OperatorJwt: []
+      responses:
+        "200":
+          description: Tenant list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tenant'
+
+    post:
+      tags: [Operator Dashboard]
+      summary: Provision a tenant (operator)
+      operationId: dashboardCreateTenant
+      security:
+        - OperatorJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+      responses:
+        "201":
+          description: Tenant provisioned — secret shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/TenantWithSecret'
+
+  /admin/api/tenants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+
+    get:
+      tags: [Operator Dashboard]
+      summary: Get tenant (operator)
+      operationId: dashboardGetTenant
+      security:
+        - OperatorJwt: []
+      responses:
+        "200":
+          description: Tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    patch:
+      tags: [Operator Dashboard]
+      summary: Update tenant name or active status (operator)
+      operationId: dashboardUpdateTenant
+      security:
+        - OperatorJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                active:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/Tenant'
+
+    delete:
+      tags: [Operator Dashboard]
+      summary: Delete tenant + all data (operator)
+      operationId: dashboardDeleteTenant
+      security:
+        - OperatorJwt: []
+      responses:
+        "200":
+          description: Tenant deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+                  id:
+                    type: string
+                  name:
+                    type: string
+
+  /admin/api/tenants/{id}/usage:
+    get:
+      tags: [Operator Dashboard]
+      summary: Get tenant usage metrics (operator)
+      operationId: dashboardGetTenantUsage
+      security:
+        - OperatorJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Usage metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usage:
+                    $ref: '#/components/schemas/UsageMetrics'
+
+  /admin/api/tenants/{id}/rotate-secret:
+    post:
+      tags: [Operator Dashboard]
+      summary: Rotate tenant secret (operator)
+      operationId: dashboardRotateSecret
+      security:
+        - OperatorJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: New secret — save immediately
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    $ref: '#/components/schemas/TenantWithSecret'
+
+  /admin/api/tenants/{id}/webhook:
+    get:
+      tags: [Operator Dashboard]
+      summary: View tenant webhook config (operator)
+      operationId: dashboardGetWebhook
+      security:
+        - OperatorJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Webhook config (no secret)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/Webhook'
+        "404":
+          description: No webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [Operator Dashboard]
+      summary: Remove tenant webhook (operator)
+      operationId: dashboardDeleteWebhook
+      security:
+        - OperatorJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Webhook removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+        "404":
+          description: No webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

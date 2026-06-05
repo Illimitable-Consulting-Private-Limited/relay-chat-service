@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relay — Admin</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0f172a;
+      --surface:  #1e293b;
+      --border:   #334155;
+      --text:     #e2e8f0;
+      --muted:    #94a3b8;
+      --accent:   #6366f1;
+      --accent-h: #818cf8;
+      --success:  #10b981;
+      --warn:     #f59e0b;
+      --danger:   #ef4444;
+    }
+
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 2rem; }
+
+    header { margin-bottom: 2rem; }
+    header h1 { font-size: 1.5rem; font-weight: 700; }
+    header p  { color: var(--muted); font-size: 0.875rem; margin-top: 0.25rem; }
+
+    .notice { background: #1c1a0f; border: 1px solid #534400; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.8rem; color: var(--warn); margin-bottom: 1.5rem; }
+    .notice code { background: #2d2200; padding: 0.1rem 0.35rem; border-radius: 3px; font-family: monospace; }
+
+    .section-label { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #475569; margin: 2rem 0 0.75rem; }
+
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; }
+    @media (max-width: 800px) { .grid, .grid-3 { grid-template-columns: 1fr; } }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+    .card.danger-card { border-color: #7f1d1d; background: #1a0a0a; }
+    .card h2 { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 1.25rem; }
+    .card.danger-card h2 { color: #f87171; }
+
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.3rem; }
+    input, select { width: 100%; padding: 0.55rem 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.875rem; margin-bottom: 0.875rem; transition: border-color 0.15s; }
+    input:focus, select:focus { outline: none; border-color: var(--accent); }
+
+    .row { display: flex; gap: 0.75rem; align-items: flex-end; }
+    .row > * { margin-bottom: 0 !important; }
+    .row input { flex: 1; }
+
+    .btn-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+    button { padding: 0.55rem 1.1rem; background: var(--accent); color: white; border: none; border-radius: 6px; font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background 0.15s; white-space: nowrap; }
+    button:hover { background: var(--accent-h); }
+    button.ghost { background: var(--border); color: var(--text); }
+    button.ghost:hover { background: #475569; }
+    button.danger { background: #7f1d1d; color: #fca5a5; }
+    button.danger:hover { background: #991b1b; color: #fecaca; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .output { margin-top: 1rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; font-family: 'Menlo', 'Consolas', monospace; font-size: 0.775rem; line-height: 1.7; min-height: 5rem; white-space: pre-wrap; word-break: break-all; color: var(--muted); }
+    .output .hi-key    { color: #818cf8; }
+    .output .hi-secret { color: var(--warn); }
+    .output .hi-ok     { color: var(--success); }
+    .output .hi-err    { color: var(--danger); }
+
+    .copy-btn { display: inline-block; padding: 0.1rem 0.45rem; font-size: 0.7rem; background: var(--border); border: none; border-radius: 4px; color: var(--muted); cursor: pointer; margin-left: 0.4rem; vertical-align: middle; }
+    .copy-btn:hover { color: var(--text); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 1rem; }
+    th { text-align: left; padding: 0.5rem 0.6rem; color: var(--muted); border-bottom: 1px solid var(--border); font-weight: 500; }
+    td { padding: 0.5rem 0.6rem; border-bottom: 1px solid #1e293b; color: var(--muted); font-family: monospace; }
+    td.name { font-family: system-ui; color: var(--text); font-weight: 500; }
+    td.actions { font-family: system-ui; white-space: nowrap; }
+
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 600; }
+    .badge-on  { background: #064e3b; color: #34d399; }
+    .badge-off { background: #450a0a; color: #f87171; }
+
+    .divider { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
+
+    .usage-row { display: flex; gap: 2rem; flex-wrap: wrap; margin-top: 0.5rem; }
+    .usage-stat { display: flex; flex-direction: column; gap: 0.15rem; }
+    .usage-stat .val { font-size: 1.5rem; font-weight: 700; color: var(--text); font-family: 'Menlo', monospace; }
+    .usage-stat .lbl { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+
+    .vol-table { margin-top: 0.75rem; font-size: 0.75rem; font-family: 'Menlo', monospace; max-height: 140px; overflow-y: auto; }
+    .vol-table .vol-row { display: flex; gap: 0.5rem; padding: 0.15rem 0; border-bottom: 1px solid #1e293b; }
+    .vol-table .vol-date { color: var(--muted); }
+    .vol-table .vol-count { color: var(--text); font-weight: 600; min-width: 3rem; text-align: right; }
+    .vol-bar { flex: 1; background: #1e293b; border-radius: 2px; position: relative; overflow: hidden; }
+    .vol-bar-fill { height: 100%; background: var(--accent); border-radius: 2px; opacity: 0.6; }
+
+    #tenantsList { margin-top: 0; }
+
+    textarea { width: 100%; padding: 0.55rem 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.875rem; margin-bottom: 0.875rem; transition: border-color 0.15s; resize: vertical; font-family: 'Menlo', 'Consolas', monospace; }
+    textarea:focus { outline: none; border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Relay — Admin Panel</h1>
+    <p>Provision and manage tenants on your Relay deployment.</p>
+  </header>
+
+  <div class="notice">
+    ⚠ Demo pages must be served over HTTP — open from a local server, not <code>file://</code>.<br>
+    Run: <code>npx serve .</code> from the project root, then open <code>http://localhost:3000/demo/admin.html</code>.<br>
+    Also add the demo origin to <code>CORS_ORIGINS</code> in your <code>.env</code> if needed.
+  </div>
+
+  <!-- ── Connection ── -->
+  <div class="card" style="margin-bottom:1.5rem">
+    <h2>Connection</h2>
+    <label>Relay Server URL</label>
+    <input id="serverUrl" value="http://localhost:3001">
+    <label>Admin Key <span style="color:#64748b">(RELAY_ADMIN_KEY from your .env)</span></label>
+    <input id="adminKey" type="password" placeholder="dev_admin_key_replace_in_production">
+  </div>
+
+  <!-- ── Health Check ── -->
+  <p class="section-label">System Health</p>
+  <div class="card" style="margin-bottom:1.5rem">
+    <h2>Health Check — GET /health</h2>
+    <button onclick="checkHealth()" id="healthBtn">Check Health</button>
+    <div class="output" id="healthOutput">Health status will appear here.</div>
+  </div>
+
+  <!-- ── Provision + Manage ── -->
+  <p class="section-label">Tenant Provisioning</p>
+  <div class="grid">
+    <div class="card">
+      <h2>Provision New Tenant</h2>
+      <label>Application Name</label>
+      <div class="row">
+        <input id="tenantName" placeholder="e.g. My Chat App">
+        <button onclick="provisionTenant()" id="provBtn">Provision</button>
+      </div>
+      <label>Allowed Origins <span style="color:#64748b;font-size:0.7rem">(optional, comma-separated)</span></label>
+      <input id="tenantOrigins" placeholder="https://app.example.com, https://staging.example.com" style="margin-bottom:0">
+      <div class="output" id="provOutput">Provisioned credentials will appear here.</div>
+    </div>
+
+    <div class="card">
+      <h2>Manage Tenant</h2>
+      <label>Tenant ID</label>
+      <input id="mgmtId" placeholder="MongoDB ObjectId of the tenant">
+      <div style="display:flex;gap:0.5rem;margin-bottom:0.875rem">
+        <input id="mgmtName" placeholder="New name (optional)" style="margin-bottom:0;flex:1">
+        <select id="mgmtActive" style="margin-bottom:0">
+          <option value="">Active — no change</option>
+          <option value="true">Set active</option>
+          <option value="false">Set inactive</option>
+        </select>
+      </div>
+      <label>Allowed Origins <span style="color:#64748b;font-size:0.7rem">(optional, comma-sep; blank = no change)</span></label>
+      <input id="mgmtOrigins" placeholder="https://app.example.com, https://staging.example.com">
+      <button onclick="updateTenant()" class="ghost">Update Tenant</button>
+      <div class="output" id="mgmtOutput">Update result will appear here.</div>
+    </div>
+  </div>
+
+  <!-- ── Rotate + Usage ── -->
+  <p class="section-label">Secret Rotation &amp; Metrics</p>
+  <div class="grid">
+    <div class="card">
+      <h2>Rotate API Secret</h2>
+      <label>Tenant ID</label>
+      <div class="row" style="margin-bottom:0">
+        <input id="rotateId" placeholder="MongoDB ObjectId of the tenant">
+        <button onclick="rotateTenantSecret()" id="rotateBtn">Rotate</button>
+      </div>
+      <div class="output" id="rotateOutput">New secret will appear here — save it immediately.</div>
+    </div>
+
+    <div class="card">
+      <h2>Admin — View Usage</h2>
+      <label>Tenant ID</label>
+      <div class="row" style="margin-bottom:0">
+        <input id="usageId" placeholder="MongoDB ObjectId of the tenant">
+        <button onclick="viewTenantUsage()" id="usageBtn">Load</button>
+      </div>
+      <div id="usageOutput" style="margin-top:1rem;color:var(--muted);font-size:0.8rem">Usage metrics will appear here.</div>
+    </div>
+  </div>
+
+  <!-- ── Tenant Self-Service ── -->
+  <p class="section-label">Tenant Self-Service <span style="text-transform:none;letter-spacing:0;font-size:0.7rem;color:#475569">— uses apiKey + apiSecret, not admin key</span></p>
+  <div class="card">
+    <h2>Account Management</h2>
+    <div class="grid" style="margin-bottom:1rem">
+      <div>
+        <label>API Key</label>
+        <input id="ssApiKey" placeholder="Tenant apiKey">
+      </div>
+      <div>
+        <label>API Secret</label>
+        <input id="ssApiSecret" type="password" placeholder="Tenant apiSecret">
+      </div>
+    </div>
+    <div class="grid-3" style="margin-bottom:0">
+      <div>
+        <div class="row" style="margin-bottom:0.5rem">
+          <button onclick="viewAccount()" class="ghost" style="width:100%">View Account</button>
+        </div>
+        <div class="row">
+          <button onclick="viewAccountUsage()" class="ghost" style="width:100%">View Usage</button>
+        </div>
+      </div>
+      <div style="grid-column:span 2">
+        <label>New App Name <span style="color:#64748b;font-size:0.7rem">(blank = no change)</span></label>
+        <input id="ssName" placeholder="New application name" style="margin-bottom:0.5rem">
+        <label>Allowed Origins <span style="color:#64748b;font-size:0.7rem">(one per line or comma-sep; blank = no change)</span></label>
+        <textarea id="ssOrigins" style="height:64px;margin-bottom:0.5rem" placeholder="https://app.example.com&#10;https://staging.example.com"></textarea>
+        <div class="btn-row">
+          <button onclick="updateAccount()">Update Account</button>
+          <button onclick="clearOrigins()" class="ghost">Clear Origins</button>
+        </div>
+      </div>
+    </div>
+    <div class="output" id="ssOutput">Account details will appear here.</div>
+  </div>
+
+  <!-- ── Webhook Management ── -->
+  <p class="section-label">Webhook Management <span style="text-transform:none;letter-spacing:0;font-size:0.7rem;color:#475569">— uses apiKey + apiSecret from the fields above</span></p>
+  <div class="card">
+    <h2>Register / Update Webhook</h2>
+    <div class="grid" style="margin-bottom:1rem">
+      <div>
+        <label>Webhook URL</label>
+        <input id="whUrl" placeholder="https://yourapp.com/relay-webhooks">
+      </div>
+      <div>
+        <label>Events <span style="font-size:0.7rem;color:#64748b">(comma-separated)</span></label>
+        <input id="whEvents" placeholder="message.new, message.updated, member.added, member.removed" value="message.new, message.updated, member.added, member.removed">
+      </div>
+    </div>
+    <div class="btn-row" style="margin-bottom:0">
+      <button onclick="registerWebhook()">Register (POST)</button>
+      <button onclick="updateWebhook()" class="ghost">Update URL/Events (PATCH)</button>
+      <button onclick="viewWebhook()" class="ghost">View Config (GET)</button>
+      <button onclick="deleteWebhook()" class="danger">Remove Webhook (DELETE)</button>
+    </div>
+    <div class="output" id="whOutput">Webhook operations will appear here.\n\n⚠ The signing secret is returned ONLY on POST. Save it immediately — it cannot be retrieved later.</div>
+  </div>
+
+  <!-- ── All Tenants ── -->
+  <p class="section-label">All Tenants</p>
+  <div class="card">
+    <h2>Tenant List</h2>
+    <button onclick="listTenants()">Refresh</button>
+    <div id="tenantsList"><p style="color:var(--muted);font-size:0.875rem;margin-top:1rem">Click Refresh to load tenants.</p></div>
+  </div>
+
+  <!-- ── Delete Tenant ── -->
+  <p class="section-label">Danger Zone</p>
+  <div class="card danger-card">
+    <h2>Delete Tenant (GDPR Hard Delete)</h2>
+    <p style="font-size:0.8rem;color:#f87171;margin-bottom:1rem">
+      Permanently deletes the tenant record and <strong>all</strong> their conversations, messages, and state.
+      Active socket connections are disconnected first. This action is irreversible.
+    </p>
+    <div class="grid">
+      <div>
+        <label>Tenant ID</label>
+        <input id="deleteId" placeholder="MongoDB ObjectId of the tenant">
+        <label>Type <strong style="color:#f87171">delete</strong> to confirm</label>
+        <input id="deleteConfirm" placeholder="delete">
+      </div>
+      <div style="display:flex;flex-direction:column;justify-content:flex-end">
+        <button onclick="deleteTenant()" id="deleteBtn" class="danger">Delete Tenant &amp; All Data</button>
+        <div class="output" id="deleteOutput" style="margin-top:0.75rem;min-height:3rem">Deletion result will appear here.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+
+    function base()     { return $('serverUrl').value.replace(/\/$/, ''); }
+    function adminKey() { return $('adminKey').value; }
+
+    async function apiFetch(path, opts = {}) {
+      const res = await fetch(base() + path, {
+        ...opts,
+        headers: {
+          'Content-Type':      'application/json',
+          'X-Relay-Admin-Key': adminKey(),
+          ...(opts.headers || {}),
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const err = new Error(data.error || `HTTP ${res.status}`);
+        err.code    = data.code;
+        err.details = data.details;
+        throw err;
+      }
+      return data;
+    }
+
+    async function selfServiceFetch(path, opts = {}) {
+      const apiKey    = $('ssApiKey').value;
+      const apiSecret = $('ssApiSecret').value;
+      const res = await fetch(base() + path, {
+        ...opts,
+        headers: {
+          'Content-Type':       'application/json',
+          'X-Relay-Api-Key':    apiKey,
+          'X-Relay-Api-Secret': apiSecret,
+          ...(opts.headers || {}),
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const err = new Error(data.error || `HTTP ${res.status}`);
+        err.code    = data.code;
+        err.details = data.details;
+        throw err;
+      }
+      return data;
+    }
+
+    function htmlEscape(str) {
+      return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    function fmtError(e) {
+      let msg = htmlEscape(e.message);
+      if (e.code) msg += ` <span style="color:#64748b;font-size:0.85em">[${htmlEscape(e.code)}]</span>`;
+      if (Array.isArray(e.details) && e.details.length > 0) {
+        msg += '<br>' + e.details.map(d => `&nbsp;&nbsp;• ${htmlEscape(d)}`).join('<br>');
+      }
+      return msg;
+    }
+
+    function copyToClipboard(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = event.target;
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => btn.textContent = orig, 1500);
+      });
+    }
+
+    // ── Health Check ────────────────────────────────────────────────────────────
+    async function checkHealth() {
+      const out = $('healthOutput');
+      $('healthBtn').disabled = true;
+      try {
+        const res  = await fetch(base() + '/health');
+        const data = await res.json();
+        const ok   = data.status === 'ok';
+        const statusColor = ok ? 'var(--success)' : 'var(--danger)';
+        const statusIcon  = ok ? '✓' : '⚠';
+
+        function checkLine(name, check) {
+          if (!check) return '';
+          const isOk     = check.status === 'ok';
+          const disabled = check.status === 'disabled';
+          const color    = disabled ? 'var(--muted)' : isOk ? 'var(--success)' : 'var(--danger)';
+          const ms       = typeof check.responseTimeMs === 'number' ? ` (${check.responseTimeMs}ms)` : '';
+          return `  ${name.padEnd(10)}<span style="color:${color}">${htmlEscape(check.status)}${ms}</span>\n`;
+        }
+
+        out.innerHTML =
+          `<span style="color:${statusColor};font-weight:600">${statusIcon} Status: ${htmlEscape(data.status)}</span>\n\n` +
+          `Checks:\n` +
+          checkLine('mongodb', data.checks?.mongodb) +
+          checkLine('redis',   data.checks?.redis);
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${htmlEscape(e.message)}</span>`;
+      } finally {
+        $('healthBtn').disabled = false;
+      }
+    }
+
+    // ── Provision ───────────────────────────────────────────────────────────────
+    async function provisionTenant() {
+      const name       = $('tenantName').value.trim();
+      const originsRaw = $('tenantOrigins').value.trim();
+      const out        = $('provOutput');
+      if (!name) { out.innerHTML = '<span class="hi-err">Enter an application name.</span>'; return; }
+
+      const allowedOrigins = originsRaw
+        ? originsRaw.split(',').map(s => s.trim()).filter(Boolean)
+        : undefined;
+
+      $('provBtn').disabled = true;
+      try {
+        const body = { name };
+        if (allowedOrigins) body.allowedOrigins = allowedOrigins;
+        const { tenant } = await apiFetch('/v1/tenants', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+
+        const origins = (tenant.allowedOrigins || []).join(', ') || '(none)';
+        out.innerHTML =
+          `<span class="hi-ok">✓ Tenant provisioned successfully</span>\n\n` +
+          `ID:        ${htmlEscape(tenant.id)}\n` +
+          `Name:      ${htmlEscape(tenant.name)}\n` +
+          `Created:   ${new Date(tenant.createdAt).toLocaleString()}\n` +
+          `Origins:   ${htmlEscape(origins)}\n\n` +
+          `<span class="hi-key">apiKey:    ${htmlEscape(tenant.apiKey)}</span>` +
+          `  <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(tenant.apiKey)}')">Copy</button>\n` +
+          `<span class="hi-secret">apiSecret: ${htmlEscape(tenant.apiSecret)}</span>` +
+          `  <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(tenant.apiSecret)}')">Copy</button>\n\n` +
+          `<span style="color:var(--warn)">⚠ Save the apiSecret now — it will NOT be shown again.\n` +
+          `  Your backend uses it to sign user JWTs.</span>`;
+
+        $('tenantName').value    = '';
+        $('tenantOrigins').value = '';
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      } finally {
+        $('provBtn').disabled = false;
+      }
+    }
+
+    // ── Manage ──────────────────────────────────────────────────────────────────
+    async function updateTenant() {
+      const id         = $('mgmtId').value.trim();
+      const name       = $('mgmtName').value.trim();
+      const active     = $('mgmtActive').value;
+      const originsRaw = $('mgmtOrigins').value.trim();
+      const out        = $('mgmtOutput');
+
+      if (!id) { out.innerHTML = '<span class="hi-err">Enter a tenant ID.</span>'; return; }
+
+      const body = {};
+      if (name)       body.name           = name;
+      if (active)     body.active         = active === 'true';
+      if (originsRaw) body.allowedOrigins = originsRaw.split(',').map(s => s.trim()).filter(Boolean);
+
+      if (!Object.keys(body).length) {
+        out.innerHTML = '<span class="hi-err">No changes to apply.</span>';
+        return;
+      }
+
+      try {
+        const { tenant } = await apiFetch(`/v1/tenants/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        const origins = (tenant.allowedOrigins || []).join(', ') || '(none)';
+        out.innerHTML =
+          `<span class="hi-ok">✓ Updated</span>\n\n` +
+          `Name:    ${htmlEscape(tenant.name)}\n` +
+          `Active:  ${tenant.active}\n` +
+          `Origins: ${htmlEscape(origins)}`;
+        $('mgmtOrigins').value = '';
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    // ── Rotate Secret ────────────────────────────────────────────────────────────
+    async function rotateTenantSecret() {
+      const id  = $('rotateId').value.trim();
+      const out = $('rotateOutput');
+      if (!id) { out.innerHTML = '<span class="hi-err">Enter a tenant ID.</span>'; return; }
+
+      $('rotateBtn').disabled = true;
+      try {
+        const { tenant } = await apiFetch(`/v1/tenants/${id}/rotate-secret`, { method: 'POST' });
+        out.innerHTML =
+          `<span class="hi-ok">✓ Secret rotated at ${new Date(tenant.rotatedAt).toLocaleString()}</span>\n\n` +
+          `Name:    ${htmlEscape(tenant.name)}\n` +
+          `apiKey:  ${htmlEscape(tenant.apiKey)}\n\n` +
+          `<span class="hi-secret">apiSecret: ${htmlEscape(tenant.apiSecret)}</span>` +
+          `  <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(tenant.apiSecret)}')">Copy</button>\n\n` +
+          `<span style="color:var(--warn)">⚠ Deploy this new secret to your backend immediately.\n` +
+          `  Old JWTs are now invalid for new connections.</span>`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      } finally {
+        $('rotateBtn').disabled = false;
+      }
+    }
+
+    // ── Admin Usage ──────────────────────────────────────────────────────────────
+    async function viewTenantUsage() {
+      const id  = $('usageId').value.trim();
+      const out = $('usageOutput');
+      if (!id) { out.innerHTML = '<span style="color:var(--danger);font-size:0.8rem">Enter a tenant ID.</span>'; return; }
+
+      $('usageBtn').disabled = true;
+      out.innerHTML = '<span style="color:var(--muted);font-size:0.8rem">Loading…</span>';
+      try {
+        const { usage } = await apiFetch(`/v1/tenants/${id}/usage`);
+        renderUsage(out, usage);
+      } catch (e) {
+        out.innerHTML = `<span style="color:var(--danger);font-size:0.8rem">Error: ${fmtError(e)}</span>`;
+      } finally {
+        $('usageBtn').disabled = false;
+      }
+    }
+
+    function renderUsage(container, usage) {
+      const days = Object.entries(usage.messageVolume || {}).sort(([a],[b]) => a < b ? -1 : 1);
+      const max  = days.reduce((m, [, c]) => Math.max(m, c), 1);
+
+      const volHtml = days.length
+        ? days.slice(-14).map(([date, count]) => `
+            <div class="vol-row">
+              <span class="vol-date">${htmlEscape(date)}</span>
+              <span class="vol-count">${count}</span>
+              <span class="vol-bar"><span class="vol-bar-fill" style="width:${Math.round(count/max*100)}%"></span></span>
+            </div>`).join('')
+        : '<div style="color:var(--muted);padding:0.25rem 0">No messages in last 30 days</div>';
+
+      container.innerHTML = `
+        <div class="usage-row">
+          <div class="usage-stat">
+            <span class="val">${usage.mau}</span>
+            <span class="lbl">MAU (30d)</span>
+          </div>
+          <div class="usage-stat">
+            <span class="val">${usage.totalMessages30d}</span>
+            <span class="lbl">Messages (30d)</span>
+          </div>
+          <div class="usage-stat">
+            <span class="val">${usage.activeConnections}</span>
+            <span class="lbl">Active Sockets</span>
+          </div>
+        </div>
+        <div class="vol-table" style="margin-top:0.75rem">${volHtml}</div>`;
+    }
+
+    // ── Tenant Self-Service ──────────────────────────────────────────────────────
+    async function viewAccount() {
+      const out = $('ssOutput');
+      try {
+        const { tenant } = await selfServiceFetch('/v1/account');
+        const origins = (tenant.allowedOrigins || []).join(', ') || '(none)';
+        out.innerHTML =
+          `<span class="hi-ok">✓ Account loaded</span>\n\n` +
+          `ID:      ${htmlEscape(tenant.id)}\n` +
+          `Name:    ${htmlEscape(tenant.name)}\n` +
+          `apiKey:  ${htmlEscape(tenant.apiKey)}\n` +
+          `Active:  ${tenant.active}\n` +
+          `Origins: ${htmlEscape(origins)}\n` +
+          `Created: ${new Date(tenant.createdAt).toLocaleString()}`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function updateAccount() {
+      const name       = $('ssName').value.trim();
+      const originsRaw = $('ssOrigins').value.trim();
+      const out        = $('ssOutput');
+
+      const body = {};
+      if (name)       body.name           = name;
+      if (originsRaw) body.allowedOrigins = originsRaw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+
+      if (!Object.keys(body).length) {
+        out.innerHTML = '<span class="hi-err">Enter a name and/or allowed origins to update.</span>';
+        return;
+      }
+      try {
+        const { tenant } = await selfServiceFetch('/v1/account', {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        const origins = (tenant.allowedOrigins || []).join(', ') || '(none)';
+        out.innerHTML =
+          `<span class="hi-ok">✓ Account updated</span>\n\n` +
+          `Name:    ${htmlEscape(tenant.name)}\n` +
+          `Active:  ${tenant.active}\n` +
+          `Origins: ${htmlEscape(origins)}`;
+        $('ssName').value    = '';
+        $('ssOrigins').value = '';
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function clearOrigins() {
+      const out = $('ssOutput');
+      if (!confirm('Remove all allowed origins for this tenant?')) return;
+      try {
+        const { tenant } = await selfServiceFetch('/v1/account', {
+          method: 'PATCH',
+          body: JSON.stringify({ allowedOrigins: [] }),
+        });
+        out.innerHTML =
+          `<span class="hi-ok">✓ Allowed origins cleared</span>\n\nName:    ${htmlEscape(tenant.name)}\nOrigins: (none)`;
+        $('ssOrigins').value = '';
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function viewAccountUsage() {
+      const out = $('ssOutput');
+      out.innerHTML = '<span style="color:var(--muted)">Loading…</span>';
+      try {
+        const { usage } = await selfServiceFetch('/v1/account/usage');
+        renderUsage(out, usage);
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    // ── Webhook Management ──────────────────────────────────────────────────────
+    function parseWhEvents() {
+      return $('whEvents').value.split(',').map(e => e.trim()).filter(Boolean);
+    }
+
+    async function registerWebhook() {
+      const url    = $('whUrl').value.trim();
+      const events = parseWhEvents();
+      const out    = $('whOutput');
+      if (!url)           { out.innerHTML = '<span class="hi-err">Enter a webhook URL.</span>'; return; }
+      if (!events.length) { out.innerHTML = '<span class="hi-err">Enter at least one event.</span>'; return; }
+      try {
+        const { webhook } = await selfServiceFetch('/v1/account/webhook', {
+          method: 'POST',
+          body: JSON.stringify({ url, events }),
+        });
+        out.innerHTML =
+          `<span class="hi-ok">✓ Webhook registered</span>\n\n` +
+          `URL:    ${htmlEscape(webhook.url)}\n` +
+          `Events: ${webhook.events.join(', ')}\n\n` +
+          `<span class="hi-secret">Secret: ${htmlEscape(webhook.secret)}</span>` +
+          `  <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(webhook.secret)}')">Copy</button>\n\n` +
+          `<span style="color:var(--warn)">⚠ Save the secret now — it will NOT be shown again.\n` +
+          `  Use it to verify X-Relay-Signature on incoming webhook requests.</span>`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function updateWebhook() {
+      const url    = $('whUrl').value.trim();
+      const events = parseWhEvents();
+      const out    = $('whOutput');
+      const body   = {};
+      if (url)           body.url    = url;
+      if (events.length) body.events = events;
+      if (!Object.keys(body).length) {
+        out.innerHTML = '<span class="hi-err">Enter a URL and/or events to update.</span>';
+        return;
+      }
+      try {
+        const { webhook } = await selfServiceFetch('/v1/account/webhook', {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        out.innerHTML =
+          `<span class="hi-ok">✓ Webhook updated (secret unchanged)</span>\n\n` +
+          `URL:    ${htmlEscape(webhook.url)}\n` +
+          `Events: ${webhook.events.join(', ')}`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function viewWebhook() {
+      const out = $('whOutput');
+      try {
+        const { webhook } = await selfServiceFetch('/v1/account/webhook');
+        out.innerHTML =
+          `<span class="hi-ok">✓ Webhook config</span>\n\n` +
+          `URL:    ${htmlEscape(webhook.url)}\n` +
+          `Events: ${webhook.events.join(', ')}\n\n` +
+          `<span style="color:var(--muted);font-size:0.85em">Secret is not returned here. Rotate by DELETE + POST.</span>`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    async function deleteWebhook() {
+      const out = $('whOutput');
+      if (!confirm('Remove the webhook? No further deliveries will be attempted.')) return;
+      try {
+        await selfServiceFetch('/v1/account/webhook', { method: 'DELETE' });
+        out.innerHTML = `<span class="hi-ok">✓ Webhook removed. No further deliveries will be attempted.</span>`;
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      }
+    }
+
+    // ── All Tenants ──────────────────────────────────────────────────────────────
+    async function listTenants() {
+      const list = $('tenantsList');
+      list.innerHTML = '<p style="color:var(--muted);font-size:0.875rem;margin-top:1rem">Loading…</p>';
+      try {
+        const { tenants } = await apiFetch('/v1/tenants');
+        if (!tenants.length) {
+          list.innerHTML = '<p style="color:var(--muted);font-size:0.875rem;margin-top:1rem">No tenants provisioned yet.</p>';
+          return;
+        }
+        list.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>API Key</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tenants.map(t => `
+                <tr>
+                  <td class="name">${htmlEscape(t.name)}</td>
+                  <td>${htmlEscape(t.apiKey)} <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(t.apiKey)}')">Copy</button></td>
+                  <td><span class="badge ${t.active ? 'badge-on' : 'badge-off'}">${t.active ? 'active' : 'inactive'}</span></td>
+                  <td style="font-family:system-ui">${new Date(t.createdAt).toLocaleDateString()}</td>
+                  <td class="actions">
+                    <button class="copy-btn" onclick="copyToClipboard('${htmlEscape(t._id)}')">Copy ID</button>
+                    <button class="copy-btn" onclick="fillMgmt('${htmlEscape(t._id)}')">Manage</button>
+                    <button class="copy-btn" onclick="fillRotate('${htmlEscape(t._id)}')">Rotate</button>
+                    <button class="copy-btn" onclick="fillUsage('${htmlEscape(t._id)}')">Usage</button>
+                    <button class="copy-btn" onclick="fillDelete('${htmlEscape(t._id)}')">Delete</button>
+                  </td>
+                </tr>`).join('')}
+            </tbody>
+          </table>`;
+      } catch (e) {
+        list.innerHTML = `<p style="color:var(--danger);font-size:0.875rem;margin-top:1rem">Error: ${fmtError(e)}</p>`;
+      }
+    }
+
+    function fillMgmt(id)   { $('mgmtId').value   = id; $('mgmtId').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    function fillRotate(id) { $('rotateId').value  = id; $('rotateId').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    function fillUsage(id)  { $('usageId').value   = id; $('usageId').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    function fillDelete(id) { $('deleteId').value  = id; $('deleteId').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+
+    // ── Delete Tenant ────────────────────────────────────────────────────────────
+    async function deleteTenant() {
+      const id      = $('deleteId').value.trim();
+      const confirm = $('deleteConfirm').value.trim();
+      const out     = $('deleteOutput');
+
+      if (!id) { out.innerHTML = '<span class="hi-err">Enter a tenant ID.</span>'; return; }
+      if (confirm !== 'delete') {
+        out.innerHTML = '<span class="hi-err">Type <strong>delete</strong> in the confirmation field to proceed.</span>';
+        return;
+      }
+
+      $('deleteBtn').disabled = true;
+      try {
+        const result = await apiFetch(`/v1/tenants/${id}`, { method: 'DELETE' });
+        out.innerHTML =
+          `<span class="hi-ok">✓ Tenant permanently deleted</span>\n\n` +
+          `Name: ${htmlEscape(result.name)}\n` +
+          `ID:   ${htmlEscape(result.id)}\n\n` +
+          `Deleted:\n` +
+          `  Messages:      ${result.deletedCounts.messages}\n` +
+          `  Conversations: ${result.deletedCounts.conversations}`;
+        $('deleteId').value = '';
+        $('deleteConfirm').value = '';
+      } catch (e) {
+        out.innerHTML = `<span class="hi-err">Error: ${fmtError(e)}</span>`;
+      } finally {
+        $('deleteBtn').disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relay — Multi-Client Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0f172a;
+      --surface:  #1e293b;
+      --border:   #334155;
+      --text:     #e2e8f0;
+      --muted:    #94a3b8;
+      --accent:   #6366f1;
+      --accent-h: #818cf8;
+      --success:  #10b981;
+      --warn:     #f59e0b;
+      --danger:   #ef4444;
+      --msg-own:  #1e3a5f;
+      --msg-other:#1e293b;
+    }
+
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* ── Config ── */
+    #config { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0.875rem 1.25rem; flex-shrink: 0; }
+    #config h1 { font-size: 1rem; font-weight: 700; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.5rem; }
+    #config h1 span { font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+    .cfg-row { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+    .cfg-group { display: flex; flex-direction: column; gap: 0.25rem; }
+    .cfg-group label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .cfg-group input { padding: 0.4rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.8rem; }
+    .cfg-group input:focus { outline: none; border-color: var(--accent); }
+    .cfg-group.wide input   { width: 200px; }
+    .cfg-group.narrow input { width: 130px; }
+    button { padding: 0.45rem 1rem; background: var(--accent); color: white; border: none; border-radius: 6px; font-size: 0.8rem; font-weight: 500; cursor: pointer; transition: background 0.15s; white-space: nowrap; align-self: flex-end; }
+    button:hover:not(:disabled) { background: var(--accent-h); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.ghost { background: #334155; color: var(--muted); }
+    button.ghost:hover:not(:disabled) { background: #475569; color: var(--text); }
+    button.danger { background: #7f1d1d; color: #fca5a5; }
+    button.danger:hover:not(:disabled) { background: #991b1b; }
+    button.tiny { padding: 0.25rem 0.55rem; font-size: 0.7rem; }
+    #statusBar { margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); min-height: 1rem; }
+    #statusBar .ok  { color: var(--success); }
+    #statusBar .err { color: var(--danger); }
+
+    /* ── Scenario guide ── */
+    #scenarioBar { background: #0f2444; border-bottom: 1px solid #1e3a5f; padding: 0.5rem 1.25rem; font-size: 0.72rem; color: var(--muted); display: none; flex-shrink: 0; }
+    #scenarioBar strong { color: var(--text); margin-right: 0.75rem; }
+    .scenario-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin-top: 0.35rem; }
+    .scenario-item { background: #1e3a5f; border: 1px solid #2d4f7c; border-radius: 9999px; padding: 0.2rem 0.75rem; font-size: 0.7rem; color: #93c5fd; }
+    .scenario-item strong { color: white; }
+
+    /* ── Chat layout ── */
+    #chat { display: none; flex: 1; overflow: hidden; }
+    #chat.visible { display: flex; }
+
+    .pane { flex: 1; display: flex; flex-direction: column; border-right: 1px solid var(--border); min-width: 0; }
+    .pane:last-child { border-right: none; }
+
+    /* ── Pane header ── */
+    .pane-header { padding: 0.6rem 0.875rem; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; flex-wrap: wrap; }
+    .pane-header .avatar { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; flex-shrink: 0; color: white; }
+    .pane-header .pane-name { font-weight: 600; font-size: 0.875rem; }
+    .tab-label { font-weight: 400; font-size: 0.72rem; color: var(--muted); margin-left: 0.2rem; }
+    .pane-header .presence { width: 8px; height: 8px; border-radius: 50%; background: #475569; flex-shrink: 0; transition: background 0.3s; }
+    .pane-header .presence.online { background: var(--success); }
+    .pane-header .actions { margin-left: auto; display: flex; gap: 0.35rem; align-items: center; }
+
+    .tab-badge { font-size: 0.65rem; font-weight: 700; border-radius: 9999px; padding: 0.15rem 0.5rem; flex-shrink: 0; }
+    .tab-badge.live         { background: #052e16; color: #86efac; border: 1px solid #166534; }
+    .tab-badge.offline      { background: #450a0a; color: #fca5a5; border: 1px solid #7f1d1d; }
+    .tab-badge.reconnecting { background: #431407; color: #fdba74; border: 1px solid #9a3412; }
+
+    .unread-badge { background: var(--danger); color: white; border-radius: 9999px; font-size: 0.65rem; font-weight: 700; padding: 0.1rem 0.45rem; min-width: 18px; text-align: center; display: none; }
+    .unread-badge.visible { display: inline-flex; align-items: center; justify-content: center; }
+
+    /* ── Tab stats bar ── */
+    .tab-stats { padding: 0.3rem 0.875rem; background: #0a1628; border-bottom: 1px solid var(--border); font-size: 0.7rem; color: var(--muted); display: flex; gap: 1rem; align-items: center; flex-shrink: 0; }
+    .tab-stats .dedup-counter { display: flex; align-items: center; gap: 0.3rem; }
+    .tab-stats .dedup-counter strong { color: var(--warn); transition: color 0.2s; }
+    .tab-stats .dedup-counter.flash strong { color: white; background: var(--warn); border-radius: 3px; padding: 0 0.2rem; }
+    .tab-stats .stat-hint { font-size: 0.67rem; color: #475569; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+
+    .bob-stats { padding: 0.3rem 0.875rem; background: #0a1628; border-bottom: 1px solid var(--border); font-size: 0.7rem; color: var(--muted); flex-shrink: 0; }
+
+    /* ── Connection banner ── */
+    .conn-banner { background: #7f1d1d; color: #fca5a5; font-size: 0.72rem; padding: 0.3rem 0.875rem; text-align: center; display: none; flex-shrink: 0; }
+    .conn-banner.visible { display: block; }
+
+    /* ── Messages ── */
+    .messages { flex: 1; overflow-y: auto; padding: 0.875rem; display: flex; flex-direction: column; gap: 0.4rem; scroll-behavior: smooth; }
+    .messages::-webkit-scrollbar { width: 4px; }
+    .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .msg { display: flex; flex-direction: column; max-width: 82%; }
+    .msg.own   { align-self: flex-end; align-items: flex-end; }
+    .msg.other { align-self: flex-start; align-items: flex-start; }
+
+    .msg-sender { font-size: 0.68rem; color: var(--muted); margin-bottom: 0.15rem; }
+    .msg-bubble { padding: 0.45rem 0.7rem; border-radius: 10px; font-size: 0.83rem; line-height: 1.5; word-break: break-word; position: relative; }
+    .msg.own   .msg-bubble { background: var(--msg-own);   border-bottom-right-radius: 3px; }
+    .msg.other .msg-bubble { background: var(--msg-other); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+
+    .msg-meta { display: flex; gap: 0.35rem; align-items: center; margin-top: 0.15rem; }
+    .msg-time  { font-size: 0.63rem; color: var(--muted); }
+
+    /* "synced" tag shown on cross-tab or cross-connection messages */
+    .sync-tag { font-size: 0.6rem; color: #6366f1; background: #1e1b4b; border: 1px solid #3730a3; border-radius: 4px; padding: 0.05rem 0.3rem; margin-left: 0.4rem; vertical-align: middle; }
+
+    .msg-sep { align-self: center; font-size: 0.68rem; color: #64748b; background: #1e293b; border: 1px solid var(--border); border-radius: 9999px; padding: 0.2rem 0.75rem; margin: 0.25rem 0; }
+    .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.875rem; }
+
+    /* ── Typing / Input ── */
+    .typing-indicator { padding: 0.35rem 0.875rem; font-size: 0.72rem; color: var(--muted); min-height: 1.4rem; font-style: italic; flex-shrink: 0; }
+    .input-area { padding: 0.65rem 0.875rem; background: var(--surface); border-top: 1px solid var(--border); display: flex; gap: 0.45rem; align-items: flex-end; flex-shrink: 0; }
+    .input-area textarea { flex: 1; padding: 0.5rem 0.65rem; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-size: 0.83rem; font-family: inherit; resize: none; max-height: 90px; line-height: 1.5; }
+    .input-area textarea:focus { outline: none; border-color: var(--accent); }
+    .input-area textarea:disabled { opacity: 0.4; cursor: not-allowed; }
+    .input-area textarea::placeholder { color: #475569; }
+    .input-area button { padding: 0.5rem 0.875rem; align-self: auto; }
+  </style>
+</head>
+<body>
+
+  <!-- ── Config ── -->
+  <div id="config">
+    <h1>Relay — Multi-Client Demo <span>Same user, multiple simultaneous connections</span></h1>
+    <div class="cfg-row">
+      <div class="cfg-group wide">
+        <label>Server URL</label>
+        <input id="serverUrl" value="http://localhost:3001">
+      </div>
+      <div class="cfg-group wide">
+        <label>API Key</label>
+        <input id="apiKey" placeholder="Tenant apiKey">
+      </div>
+      <div class="cfg-group wide">
+        <label>API Secret</label>
+        <input id="apiSecret" type="password" placeholder="Tenant apiSecret">
+      </div>
+    </div>
+    <div class="cfg-row" style="margin-top:0.6rem">
+      <div class="cfg-group narrow"><label>Alice ID</label><input id="aliceId" value="alice"></div>
+      <div class="cfg-group narrow"><label>Alice Name</label><input id="aliceName" value="Alice"></div>
+      <div class="cfg-group narrow"><label>Bob ID</label><input id="bobId" value="bob"></div>
+      <div class="cfg-group narrow"><label>Bob Name</label><input id="bobName" value="Bob"></div>
+      <button id="connectBtn" onclick="connectAll()">Connect</button>
+      <button class="ghost" id="disconnectBtn" onclick="disconnectAll()" style="display:none">Disconnect All</button>
+    </div>
+    <div id="statusBar">Not connected.</div>
+  </div>
+
+  <!-- ── Scenario guide ── -->
+  <div id="scenarioBar">
+    <strong>Scenarios to try:</strong>
+    <div class="scenario-list">
+      <span class="scenario-item"><strong>①</strong> Disconnect Tab 2 → Bob sends messages → Reconnect Tab 2 → watch dedup counter fire</span>
+      <span class="scenario-item"><strong>②</strong> Disconnect Tab 1 only → Bob still sees Alice online (Tab 2 alive)</span>
+      <span class="scenario-item"><strong>③</strong> Disconnect both tabs → Bob sees Alice go offline</span>
+      <span class="scenario-item"><strong>④</strong> Mark Read on Tab 1 → Tab 2 unread badge also clears (shared personal room)</span>
+      <button class="ghost tiny" onclick="disconnectBothAlice()" style="margin-left:auto;align-self:center">Disconnect Both Alice Tabs</button>
+    </div>
+  </div>
+
+  <!-- ── Chat panes ── -->
+  <div id="chat">
+
+    <!-- Alice — Tab 1 -->
+    <div class="pane" id="paneA1">
+      <div class="pane-header">
+        <div class="avatar" style="background:#312e81" id="avA1">A</div>
+        <span class="pane-name">Alice <span class="tab-label">Tab 1</span></span>
+        <div class="presence" id="presA1" title="Bob's presence as seen by this connection"></div>
+        <span class="tab-badge live" id="badgeA1">● LIVE</span>
+        <span class="unread-badge" id="unreadA1"></span>
+        <div class="actions">
+          <button class="ghost tiny" id="dcBtnA1" onclick="disconnectTab('A1')" title="Close this connection">Disconnect</button>
+          <button class="ghost tiny" id="rcBtnA1" onclick="reconnectTab('A1')" style="display:none">Reconnect</button>
+          <button class="ghost tiny" onclick="markRead('A1')" title="Mark all read (syncs badge on Tab 2 too)">Mark Read</button>
+        </div>
+      </div>
+      <div class="tab-stats">
+        <span class="dedup-counter" id="dedupRowA1">Dedup filtered: <strong id="dedupA1">0</strong></span>
+        <span class="stat-hint" id="hintA1">—</span>
+      </div>
+      <div class="conn-banner" id="bannerA1">Tab 1 disconnected — messages accumulating. Click Reconnect.</div>
+      <div class="messages" id="msgsA1"></div>
+      <div class="typing-indicator" id="typingA1"></div>
+      <div class="input-area">
+        <textarea id="inA1" rows="1" placeholder="Alice (Tab 1)… Enter to send, Shift+Enter for newline"
+          oninput="onInput('A1')" onkeydown="onKey(event,'A1')" onblur="onBlur('A1')"></textarea>
+        <button id="sendA1" onclick="send('A1')">Send</button>
+      </div>
+    </div>
+
+    <!-- Alice — Tab 2 -->
+    <div class="pane" id="paneA2">
+      <div class="pane-header">
+        <div class="avatar" style="background:#312e81" id="avA2">A</div>
+        <span class="pane-name">Alice <span class="tab-label">Tab 2</span></span>
+        <div class="presence" id="presA2" title="Bob's presence as seen by this connection"></div>
+        <span class="tab-badge live" id="badgeA2">● LIVE</span>
+        <span class="unread-badge" id="unreadA2"></span>
+        <div class="actions">
+          <button class="ghost tiny" id="dcBtnA2" onclick="disconnectTab('A2')" title="Close this connection">Disconnect</button>
+          <button class="ghost tiny" id="rcBtnA2" onclick="reconnectTab('A2')" style="display:none">Reconnect</button>
+          <button class="ghost tiny" onclick="markRead('A2')" title="Mark all read (syncs badge on Tab 1 too)">Mark Read</button>
+        </div>
+      </div>
+      <div class="tab-stats">
+        <span class="dedup-counter" id="dedupRowA2">Dedup filtered: <strong id="dedupA2">0</strong></span>
+        <span class="stat-hint" id="hintA2">—</span>
+      </div>
+      <div class="conn-banner" id="bannerA2">Tab 2 disconnected — messages accumulating. Click Reconnect.</div>
+      <div class="messages" id="msgsA2"></div>
+      <div class="typing-indicator" id="typingA2"></div>
+      <div class="input-area">
+        <textarea id="inA2" rows="1" placeholder="Alice (Tab 2)… Enter to send, Shift+Enter for newline"
+          oninput="onInput('A2')" onkeydown="onKey(event,'A2')" onblur="onBlur('A2')"></textarea>
+        <button id="sendA2" onclick="send('A2')">Send</button>
+      </div>
+    </div>
+
+    <!-- Bob -->
+    <div class="pane" id="paneB">
+      <div class="pane-header">
+        <div class="avatar" style="background:#065f46" id="avB">B</div>
+        <span class="pane-name" id="nameB">Bob</span>
+        <div class="presence" id="presB" title="Alice's combined presence — online while any tab is connected"></div>
+        <span class="unread-badge" id="unreadB"></span>
+        <div class="actions">
+          <button class="ghost tiny" onclick="markRead('B')">Mark Read</button>
+        </div>
+      </div>
+      <div class="bob-stats">
+        Alice's presence dot reflects <em>any</em> active connection — stays online while Tab 1 or Tab 2 is alive
+      </div>
+      <div class="conn-banner" id="bannerB">Disconnected — reconnecting…</div>
+      <div class="messages" id="msgsB"></div>
+      <div class="typing-indicator" id="typingB"></div>
+      <div class="input-area">
+        <textarea id="inB" rows="1" placeholder="Bob… Enter to send, Shift+Enter for newline"
+          oninput="onInput('B')" onkeydown="onKey(event,'B')" onblur="onBlur('B')"></textarea>
+        <button id="sendB" onclick="send('B')">Send</button>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="../sdk/relay-client.js"></script>
+  <script>
+    // ── Helpers ───────────────────────────────────────────────────────────────
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const fmt = d => new Date(d).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
+
+    async function signJWT(payload, secret) {
+      const enc = obj => btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
+        .replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+      const unsigned = `${enc({alg:'HS256',typ:'JWT'})}.${enc(payload)}`;
+      const key = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(secret),
+        { name:'HMAC', hash:'SHA-256' }, false, ['sign']
+      );
+      const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(unsigned));
+      const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
+        .replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+      return `${unsigned}.${b64}`;
+    }
+
+    function setStatus(html) { $('statusBar').innerHTML = html; }
+
+    // ── Global state ──────────────────────────────────────────────────────────
+    let _serverUrl, _apiKey, _aliceId, _aliceName, _bobId, _bobName;
+    let _tokenA, _tokenB;
+
+    let clientA1 = null, clientA2 = null, clientB = null;
+    let channelA1 = null, channelA2 = null, channelB = null;
+    let convId = null;
+
+    let dedupCount   = { A1: 0, A2: 0 };
+    let typingDebounce = {};
+
+    // ── Connect all ───────────────────────────────────────────────────────────
+    async function connectAll() {
+      _serverUrl = $('serverUrl').value.trim();
+      _apiKey    = $('apiKey').value.trim();
+      const secret = $('apiSecret').value.trim();
+      _aliceId   = $('aliceId').value.trim()   || 'alice';
+      _aliceName = $('aliceName').value.trim() || 'Alice';
+      _bobId     = $('bobId').value.trim()     || 'bob';
+      _bobName   = $('bobName').value.trim()   || 'Bob';
+
+      if (!_serverUrl || !_apiKey || !secret) {
+        return setStatus('<span class="err">Fill in Server URL, API Key and API Secret.</span>');
+      }
+      if (_aliceId === _bobId) {
+        return setStatus('<span class="err">Alice and Bob must have different IDs.</span>');
+      }
+
+      $('connectBtn').disabled = true;
+      setStatus('Signing tokens…');
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        // Alice's two connections use the same userId and the same token
+        _tokenA = await signJWT({ id: _aliceId, name: _aliceName, iat: now, exp: now + 3600 }, secret);
+        _tokenB = await signJWT({ id: _bobId,   name: _bobName,   iat: now, exp: now + 3600 }, secret);
+
+        setStatus('Opening 3 socket connections…');
+
+        // Three independent RelayClient instances — do NOT use getInstance() (singleton)
+        clientA1 = new RelayClient(_serverUrl, _apiKey);
+        clientA2 = new RelayClient(_serverUrl, _apiKey);
+        clientB  = new RelayClient(_serverUrl, _apiKey);
+
+        await Promise.all([
+          clientA1.connectUser({ id: _aliceId, name: _aliceName }, _tokenA),
+          clientA2.connectUser({ id: _aliceId, name: _aliceName }, _tokenA),
+          clientB.connectUser({ id: _bobId,    name: _bobName   }, _tokenB),
+        ]);
+
+        setStatus('Opening DM conversation…');
+
+        // Tab 1 creates the conversation first (findOrCreate is idempotent)
+        channelA1 = clientA1.channel({ members: [_aliceId, _bobId] });
+        const resA1 = await channelA1.watch();
+        convId = resA1.conversation._id;
+
+        // Tab 2 and Bob find the same conversation in parallel
+        channelA2 = clientA2.channel({ members: [_aliceId, _bobId] });
+        channelB  = clientB.channel({ members: [_aliceId, _bobId] });
+        const [resA2, resB] = await Promise.all([
+          channelA2.watch(),
+          channelB.watch(),
+        ]);
+
+        // Render initial history into each pane
+        renderHistory('A1', resA1.messages);
+        renderHistory('A2', resA2.messages);
+        renderHistory('B',  resB.messages);
+
+        // Bind live events
+        bindAliceEvents('A1', channelA1, clientA1);
+        bindAliceEvents('A2', channelA2, clientA2);
+        bindBobEvents(channelB, clientB);
+
+        // Initial unread counts
+        try {
+          const [uA1, uA2, uB] = await Promise.all([
+            clientA1.getUnreadCounts(),
+            clientA2.getUnreadCounts(),
+            clientB.getUnreadCounts(),
+          ]);
+          setUnread('A1', uA1.unread[String(convId)] || 0);
+          setUnread('A2', uA2.unread[String(convId)] || 0);
+          setUnread('B',  uB.unread[String(convId)]  || 0);
+        } catch (_) {}
+
+        // Update UI
+        ['A1','A2'].forEach(t => setTabState(t, 'live'));
+        $('avA1').textContent = $('avA2').textContent = _aliceName[0].toUpperCase();
+        $('avB').textContent  = _bobName[0].toUpperCase();
+        $('nameB').textContent = _bobName;
+        $('inA1').placeholder = `${_aliceName} (Tab 1)…`;
+        $('inA2').placeholder = `${_aliceName} (Tab 2)…`;
+        $('inB').placeholder  = `${_bobName}…`;
+
+        $('chat').classList.add('visible');
+        $('scenarioBar').style.display = '';
+        $('disconnectBtn').style.display = '';
+        $('connectBtn').style.display = 'none';
+
+        setStatus(`<span class="ok">✓ ${esc(_aliceName)} on 2 connections + ${esc(_bobName)} connected. Conv: ${convId}</span>`);
+
+      } catch (e) {
+        setStatus(`<span class="err">Error: ${esc(e.message)}${e.code ? ` [${esc(e.code)}]` : ''}</span>`);
+        $('connectBtn').disabled = false;
+      }
+    }
+
+    // ── Event binding — Alice tabs ─────────────────────────────────────────────
+    function bindAliceEvents(tab, ch, client) {
+      ch.on('message.new', ({ message }) => {
+        const isFromOtherTab = String(message.senderId) === String(_aliceId);
+        appendMessage(tab, message, isFromOtherTab ? 'cross-tab' : 'live');
+        scrollBottom(tab);
+      });
+
+      ch.on('messages.catchup', ({ messages, hasMore }) => {
+        if (!messages.length) return;
+        addSep(tab, hasMore
+          ? `— ${messages.length}+ missed messages (catchup) —`
+          : `— ${messages.length} missed message${messages.length > 1 ? 's' : ''} (catchup) —`
+        );
+        messages.forEach(m => appendMessage(tab, m, 'catchup'));
+        scrollBottom(tab);
+      });
+
+      ch.on('typing.start', ({ userId }) => {
+        if (userId === _bobId) $(`typing${tab}`).textContent = `${esc(_bobName)} is typing…`;
+      });
+      ch.on('typing.stop', ({ userId }) => {
+        if (userId === _bobId) $(`typing${tab}`).textContent = '';
+      });
+
+      ch.on('presence.update', ({ userId, online }) => {
+        if (userId === _bobId) $(`pres${tab}`).classList.toggle('online', online);
+      });
+      ch.on('presence.snapshot', ({ presenceMap }) => {
+        if (_bobId in presenceMap) $(`pres${tab}`).classList.toggle('online', presenceMap[_bobId]);
+      });
+
+      // SDK-managed auto-reconnect connection state changes
+      ch.on('connection.changed', ({ online }) => {
+        if (!online) {
+          $(`banner${tab}`).classList.add('visible');
+          $(`badge${tab}`).textContent = '● RECONNECTING';
+          $(`badge${tab}`).className   = 'tab-badge reconnecting';
+        } else {
+          $(`banner${tab}`).classList.remove('visible');
+          $(`badge${tab}`).textContent = '● LIVE';
+          $(`badge${tab}`).className   = 'tab-badge live';
+        }
+      });
+
+      ch.on('error', ({ event: ev, code, message }) => {
+        setStatus(`<span class="err">${esc(_aliceName)} (${tab}): [${esc(code||'ERROR')}] ${esc(message)}</span>`);
+      });
+
+      client.on('unread.update', ({ conversationId: cid, count }) => {
+        if (String(cid) === String(convId)) setUnread(tab, count);
+      });
+    }
+
+    // ── Event binding — Bob ────────────────────────────────────────────────────
+    function bindBobEvents(ch, client) {
+      ch.on('message.new', ({ message }) => {
+        appendMessage('B', message, 'live');
+        scrollBottom('B');
+      });
+
+      ch.on('messages.catchup', ({ messages, hasMore }) => {
+        if (!messages.length) return;
+        addSep('B', hasMore ? `${messages.length}+ catchup` : `${messages.length} catchup`);
+        messages.forEach(m => appendMessage('B', m, 'catchup'));
+        scrollBottom('B');
+      });
+
+      // Alice's typing — from either tab, userId is the same
+      ch.on('typing.start', ({ userId }) => {
+        if (userId === _aliceId) $('typingB').textContent = `${esc(_aliceName)} is typing…`;
+      });
+      ch.on('typing.stop', ({ userId }) => {
+        if (userId === _aliceId) $('typingB').textContent = '';
+      });
+
+      // Alice's presence stays online while EITHER tab is connected
+      ch.on('presence.update', ({ userId, online }) => {
+        if (userId === _aliceId) $('presB').classList.toggle('online', online);
+      });
+      ch.on('presence.snapshot', ({ presenceMap }) => {
+        if (_aliceId in presenceMap) $('presB').classList.toggle('online', presenceMap[_aliceId]);
+      });
+
+      ch.on('connection.changed', ({ online }) => {
+        $('bannerB').classList.toggle('visible', !online);
+      });
+
+      ch.on('error', ({ event: ev, code, message }) => {
+        setStatus(`<span class="err">${esc(_bobName)}: [${esc(code||'ERROR')}] ${esc(message)}</span>`);
+      });
+
+      client.on('unread.update', ({ conversationId: cid, count }) => {
+        if (String(cid) === String(convId)) setUnread('B', count);
+      });
+    }
+
+    // ── Per-tab disconnect / reconnect ────────────────────────────────────────
+    async function disconnectTab(tab) {
+      if (tab === 'A1') {
+        await clientA1?.disconnectUser();
+        clientA1 = null; channelA1 = null;
+      } else {
+        await clientA2?.disconnectUser();
+        clientA2 = null; channelA2 = null;
+      }
+      setTabState(tab, 'offline');
+      setStatus(`${esc(_aliceName)} Tab ${tab.slice(1)} disconnected. Bob's presence dot depends on whether the other tab is still alive.`);
+    }
+
+    async function disconnectBothAlice() {
+      await disconnectTab('A1');
+      await disconnectTab('A2');
+      setStatus(`Both ${esc(_aliceName)} tabs disconnected. Bob should now see Alice as offline.`);
+    }
+
+    async function reconnectTab(tab) {
+      $(`rcBtn${tab}`).disabled = true;
+      setStatus(`Reconnecting ${tab}…`);
+
+      try {
+        const client = new RelayClient(_serverUrl, _apiKey);
+        await client.connectUser({ id: _aliceId, name: _aliceName }, _tokenA);
+
+        const channel = client.channel({ members: [_aliceId, _bobId] });
+
+        // watch() emits conversation:join (triggers server-side catchup check)
+        // and fetches history from REST in parallel.
+        // If the shared watermark was NOT advanced by the other tab while this one
+        // was offline, the server sends messages:catchup. The history fetch also
+        // returns those same messages — appendMessage's dedup-by-_id catches duplicates.
+        const res = await channel.watch();
+
+        if (tab === 'A1') { clientA1 = client; channelA1 = channel; }
+        else              { clientA2 = client; channelA2 = channel; }
+
+        // Render history from REST — dedup protects against overlap with catchup
+        res.messages.forEach(m => appendMessage(tab, m, 'reconnect-history'));
+        scrollBottom(tab);
+
+        bindAliceEvents(tab, channel, client);
+
+        try {
+          const { unread } = await client.getUnreadCounts();
+          setUnread(tab, unread[String(convId)] || 0);
+        } catch (_) {}
+
+        setTabState(tab, 'live');
+        setStatus(`<span class="ok">✓ ${esc(_aliceName)} Tab ${tab.slice(1)} reconnected. Check dedup counter — it shows any messages the server re-delivered that were already rendered.</span>`);
+      } catch (e) {
+        setStatus(`<span class="err">Reconnect failed: ${esc(e.message)}</span>`);
+        $(`rcBtn${tab}`).disabled = false;
+      }
+    }
+
+    async function disconnectAll() {
+      await Promise.all([
+        clientA1?.disconnectUser(),
+        clientA2?.disconnectUser(),
+        clientB?.disconnectUser(),
+      ]);
+      clientA1 = clientA2 = clientB = null;
+      channelA1 = channelA2 = channelB = null;
+      convId = null;
+      dedupCount = { A1: 0, A2: 0 };
+      typingDebounce = {};
+
+      ['A1','A2','B'].forEach(t => {
+        const c = $(`msgs${t}`);
+        if (c) c.innerHTML = '';
+      });
+      $('dedupA1').textContent = '0'; $('hintA1').textContent = '—';
+      $('dedupA2').textContent = '0'; $('hintA2').textContent = '—';
+      $('presA1').classList.remove('online');
+      $('presA2').classList.remove('online');
+      $('presB').classList.remove('online');
+
+      $('chat').classList.remove('visible');
+      $('scenarioBar').style.display = 'none';
+      $('connectBtn').style.display = '';
+      $('connectBtn').disabled = false;
+      $('disconnectBtn').style.display = 'none';
+      setStatus('Disconnected.');
+    }
+
+    // ── Message rendering ─────────────────────────────────────────────────────
+    function renderHistory(tab, messages) {
+      const c = $(`msgs${tab}`);
+      c.innerHTML = '';
+      if (!messages.length) {
+        c.innerHTML = '<div class="empty-state">No messages yet.</div>';
+        return;
+      }
+      messages.forEach(m => appendMessage(tab, m, 'initial'));
+      scrollBottom(tab);
+    }
+
+    // source: 'initial' | 'live' | 'catchup' | 'cross-tab' | 'reconnect-history'
+    function appendMessage(tab, msg, source) {
+      const c = $(`msgs${tab}`);
+      if (!c) return;
+
+      const empty = c.querySelector('.empty-state');
+      if (empty) empty.remove();
+
+      // ── Dedup: same _id already rendered in this pane ──────────────────────
+      // Happens when catchup and history fetch overlap, or when a message is
+      // received via message:new AND messages:catchup on the same connection.
+      if (c.querySelector(`[data-id="${msg._id}"]`)) {
+        if (tab === 'A1' || tab === 'A2') {
+          dedupCount[tab]++;
+          $(`dedup${tab}`).textContent = dedupCount[tab];
+          const row = $(`dedupRow${tab}`);
+          row.classList.add('flash');
+          setTimeout(() => row.classList.remove('flash'), 700);
+          $(`hint${tab}`).textContent = `blocked: ${source} / …${msg._id.slice(-8)}`;
+        }
+        return;
+      }
+
+      const isAlice = String(msg.senderId) === String(_aliceId);
+      const isBob   = String(msg.senderId) === String(_bobId);
+      const isOwn   = tab === 'B' ? isBob : isAlice;
+      const senderName = isAlice ? _aliceName : (isBob ? _bobName : String(msg.senderId));
+
+      const el = document.createElement('div');
+      el.className  = `msg ${isOwn ? 'own' : 'other'}`;
+      el.dataset.id = msg._id;
+
+      // "cross-tab" tag: shows up on an Alice tab when her own message sent from
+      // the OTHER tab arrives here via message:new (same user, different socket).
+      let extraTag = '';
+      if ((tab === 'A1' || tab === 'A2') && source === 'cross-tab' && isOwn) {
+        extraTag = `<span class="sync-tag" title="Sent from your other tab">↕ other tab</span>`;
+      } else if ((tab === 'A1' || tab === 'A2') && source === 'catchup') {
+        extraTag = `<span class="sync-tag" title="Delivered via catchup on reconnect">↓ catchup</span>`;
+      }
+
+      el.innerHTML = `
+        ${!isOwn ? `<div class="msg-sender">${esc(senderName)}</div>` : ''}
+        <div class="msg-bubble">
+          <span class="msg-text">${esc(msg.text)}</span>
+        </div>
+        <div class="msg-meta">
+          <span class="msg-time">${fmt(msg.createdAt)}</span>
+          ${extraTag}
+        </div>
+      `;
+      c.appendChild(el);
+    }
+
+    function addSep(tab, text) {
+      const c = $(`msgs${tab}`);
+      if (!c) return;
+      const el = document.createElement('div');
+      el.className   = 'msg-sep';
+      el.textContent = text;
+      c.appendChild(el);
+    }
+
+    // ── Send / typing ─────────────────────────────────────────────────────────
+    function getChannel(tab) {
+      return tab === 'A1' ? channelA1 : tab === 'A2' ? channelA2 : channelB;
+    }
+
+    async function send(tab) {
+      const ta   = $(`in${tab}`);
+      const text = ta.value.trim();
+      if (!text) return;
+      ta.value = '';
+      autoResize(ta);
+
+      const ch = getChannel(tab);
+      if (!ch) return setStatus(`<span class="err">${tab} is offline — reconnect first.</span>`);
+
+      try {
+        await ch.sendMessage({ text });
+      } catch (e) {
+        setStatus(`<span class="err">Send failed: ${esc(e.message)}</span>`);
+      }
+    }
+
+    function markRead(tab) {
+      getChannel(tab)?.markRead();
+    }
+
+    function onInput(tab) {
+      autoResize($(`in${tab}`));
+      const ch = getChannel(tab);
+      if (!ch) return;
+      ch.startTyping();
+      clearTimeout(typingDebounce[tab]);
+      typingDebounce[tab] = setTimeout(() => ch.stopTyping(), 2000);
+    }
+
+    function onBlur(tab) {
+      clearTimeout(typingDebounce[tab]);
+      getChannel(tab)?.stopTyping();
+    }
+
+    function onKey(event, tab) {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(tab); }
+    }
+
+    // ── UI helpers ─────────────────────────────────────────────────────────────
+    function setTabState(tab, state) {
+      const badge  = $(`badge${tab}`);
+      const dcBtn  = $(`dcBtn${tab}`);
+      const rcBtn  = $(`rcBtn${tab}`);
+      const banner = $(`banner${tab}`);
+      const input  = $(`in${tab}`);
+      const sendBtn = $(`send${tab}`);
+      if (!badge) return;
+
+      if (state === 'live') {
+        badge.textContent = '● LIVE';
+        badge.className   = 'tab-badge live';
+        banner.classList.remove('visible');
+        dcBtn.style.display = ''; rcBtn.style.display = 'none'; rcBtn.disabled = false;
+        if (input)   input.disabled   = false;
+        if (sendBtn) sendBtn.disabled = false;
+      } else if (state === 'offline') {
+        badge.textContent = '● OFFLINE';
+        badge.className   = 'tab-badge offline';
+        banner.classList.add('visible');
+        dcBtn.style.display = 'none'; rcBtn.style.display = ''; rcBtn.disabled = false;
+        if (input)   input.disabled   = true;
+        if (sendBtn) sendBtn.disabled = true;
+        $(`pres${tab}`).classList.remove('online');
+        $(`typing${tab}`).textContent = '';
+      }
+    }
+
+    function setUnread(tab, count) {
+      const el = $(`unread${tab}`);
+      if (!el) return;
+      if (count > 0) {
+        el.textContent = count > 99 ? '99+' : count;
+        el.classList.add('visible');
+      } else {
+        el.classList.remove('visible');
+      }
+    }
+
+    function scrollBottom(tab) {
+      const c = $(`msgs${tab}`);
+      if (c) c.scrollTop = c.scrollHeight;
+    }
+
+    function autoResize(ta) {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight, 100) + 'px';
+    }
+  </script>
+</body>
+</html>

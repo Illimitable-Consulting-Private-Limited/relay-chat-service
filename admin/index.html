@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relay — Operator Dashboard</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #f5f6fa;
+    --surface:   #ffffff;
+    --border:    #e2e5ed;
+    --primary:   #4361ee;
+    --primary-h: #3451d1;
+    --danger:    #e63946;
+    --danger-h:  #c1121f;
+    --success:   #2dc653;
+    --warn:      #f4a261;
+    --text:      #1a1d27;
+    --text-2:    #6b7280;
+    --text-3:    #9ca3af;
+    --badge-on:  #d1fae5;
+    --badge-on-t:#065f46;
+    --badge-off: #fee2e2;
+    --badge-off-t:#991b1b;
+    --drawer-w:  480px;
+    --sidebar-w: 220px;
+  }
+
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; color: var(--text); background: var(--bg); height: 100vh; overflow: hidden; }
+
+  /* ── Login ─────────────────────────────────────────────────────── */
+  #login-screen {
+    display: flex; align-items: center; justify-content: center; height: 100vh; background: var(--bg);
+  }
+  #login-screen.hidden { display: none; }
+
+  .login-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 40px; width: 380px; box-shadow: 0 4px 24px rgba(0,0,0,.07);
+  }
+  .login-card h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .login-card p  { color: var(--text-2); margin-bottom: 28px; font-size: 13px; }
+
+  .field { margin-bottom: 16px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .field input  { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; outline: none; background: var(--bg); transition: border-color .15s; }
+  .field input:focus { border-color: var(--primary); background: #fff; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; border: none; cursor: pointer; transition: background .15s, opacity .15s; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn-primary  { background: var(--primary); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-h); }
+  .btn-outline  { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .btn-outline:hover:not(:disabled) { background: var(--bg); }
+  .btn-danger   { background: var(--danger); color: #fff; }
+  .btn-danger:hover:not(:disabled) { background: var(--danger-h); }
+  .btn-sm { padding: 6px 12px; font-size: 13px; }
+  .btn-full { width: 100%; }
+
+  .error-msg { color: var(--danger); font-size: 13px; margin-top: 12px; min-height: 18px; }
+
+  /* ── App shell ─────────────────────────────────────────────────── */
+  #app { display: flex; height: 100vh; overflow: hidden; }
+  #app.hidden { display: none; }
+
+  /* Sidebar */
+  .sidebar {
+    width: var(--sidebar-w); background: var(--surface); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .sidebar-logo { padding: 20px 20px 16px; border-bottom: 1px solid var(--border); }
+  .sidebar-logo span { font-size: 16px; font-weight: 800; color: var(--primary); }
+  .sidebar-logo small { display: block; color: var(--text-3); font-size: 11px; margin-top: 2px; }
+
+  .sidebar-nav { flex: 1; padding: 12px 8px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px;
+    cursor: pointer; font-weight: 500; color: var(--text-2); transition: background .12s, color .12s;
+  }
+  .nav-item:hover  { background: var(--bg); color: var(--text); }
+  .nav-item.active { background: #eef1fd; color: var(--primary); }
+  .nav-item svg { flex-shrink: 0; }
+
+  .sidebar-footer { padding: 16px; border-top: 1px solid var(--border); }
+  .operator-info { display: flex; align-items: center; gap: 10px; }
+  .op-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex-shrink: 0; }
+  .op-name  { font-size: 13px; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .op-email { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn-logout { background: none; border: none; cursor: pointer; color: var(--text-3); padding: 4px; border-radius: 6px; display: flex; }
+  .btn-logout:hover { color: var(--danger); background: var(--bg); }
+
+  /* Main */
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .topbar {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 0 24px; height: 56px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .topbar h2 { font-size: 16px; font-weight: 700; }
+  .topbar-actions { display: flex; gap: 8px; align-items: center; }
+
+  .content { flex: 1; overflow-y: auto; padding: 24px; }
+
+  /* ── Tenants table ─────────────────────────────────────────────── */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+
+  .table-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .table-toolbar h3 { font-size: 14px; font-weight: 700; }
+  #tenant-count { color: var(--text-3); font-size: 12px; margin-left: 8px; font-weight: 500; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 10px 16px; font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; background: var(--bg); border-bottom: 1px solid var(--border); }
+  td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr { cursor: pointer; transition: background .1s; }
+  tbody tr:hover { background: #fafbff; }
+  tbody tr.selected { background: #eef1fd; }
+
+  .badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+  .badge-active   { background: var(--badge-on);  color: var(--badge-on-t); }
+  .badge-inactive { background: var(--badge-off); color: var(--badge-off-t); }
+
+  .mono { font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px; color: var(--text-2); }
+
+  .empty-state { padding: 48px 24px; text-align: center; color: var(--text-3); }
+  .empty-state p { margin-top: 8px; font-size: 13px; }
+
+  #table-loading { padding: 32px; text-align: center; color: var(--text-3); }
+
+  /* ── Drawer ────────────────────────────────────────────────────── */
+  .drawer-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.18); z-index: 100;
+    opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .drawer-overlay.open { opacity: 1; pointer-events: auto; }
+
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: var(--drawer-w);
+    background: var(--surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; z-index: 101;
+    transform: translateX(100%); transition: transform .22s cubic-bezier(.4,0,.2,1);
+    overflow: hidden;
+  }
+  .drawer.open { transform: translateX(0); }
+
+  .drawer-header { padding: 20px 20px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; gap: 12px; flex-shrink: 0; }
+  .drawer-header-info { flex: 1; min-width: 0; }
+  .drawer-title { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-subtitle { font-size: 12px; color: var(--text-3); margin-top: 2px; font-family: 'SF Mono', monospace; }
+  .btn-close { background: none; border: none; cursor: pointer; color: var(--text-3); padding: 4px; border-radius: 6px; display: flex; flex-shrink: 0; }
+  .btn-close:hover { color: var(--text); background: var(--bg); }
+
+  .drawer-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; padding: 0 20px; gap: 4px; }
+  .tab-btn {
+    padding: 10px 12px; font-size: 13px; font-weight: 600; background: none; border: none;
+    cursor: pointer; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px;
+    transition: color .12s, border-color .12s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+  .drawer-body { flex: 1; overflow-y: auto; padding: 20px; }
+
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Overview tab */
+  .info-row { display: flex; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); gap: 12px; }
+  .info-row:last-child { border-bottom: none; }
+  .info-label { font-size: 12px; font-weight: 600; color: var(--text-2); width: 120px; flex-shrink: 0; }
+  .info-value { flex: 1; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+
+  .secret-box { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-family: monospace; font-size: 12px; word-break: break-all; }
+
+  .edit-name-form { display: flex; gap: 8px; align-items: center; }
+  .edit-name-form input { flex: 1; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; outline: none; }
+  .edit-name-form input:focus { border-color: var(--primary); }
+
+  /* Usage tab */
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+  .stat-card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .stat-label { font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+  .stat-value { font-size: 26px; font-weight: 800; margin-top: 4px; }
+  .stat-sub   { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+
+  .chart-title { font-size: 12px; font-weight: 700; color: var(--text-2); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .04em; }
+  .bar-chart { display: flex; align-items: flex-end; gap: 3px; height: 80px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 8px 6px; }
+  .bar { flex: 1; background: var(--primary); border-radius: 3px 3px 0 0; opacity: .8; min-height: 2px; transition: opacity .1s; position: relative; }
+  .bar:hover { opacity: 1; }
+  .bar-tooltip { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); background: var(--text); color: #fff; font-size: 10px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; display: none; pointer-events: none; z-index: 10; }
+  .bar:hover .bar-tooltip { display: block; }
+  .chart-empty { color: var(--text-3); font-size: 13px; padding: 20px; text-align: center; }
+
+  /* Webhook tab */
+  .webhook-url { font-family: monospace; font-size: 12px; word-break: break-all; color: var(--text-2); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
+  .event-chip { display: inline-block; background: #eef1fd; color: var(--primary); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; margin: 2px; }
+
+  /* Danger tab */
+  .danger-section { border: 1px solid #fecaca; border-radius: 10px; padding: 16px; margin-bottom: 16px; background: #fff5f5; }
+  .danger-section h4 { font-size: 13px; font-weight: 700; color: var(--danger); margin-bottom: 6px; }
+  .danger-section p  { font-size: 12px; color: var(--text-2); margin-bottom: 12px; line-height: 1.5; }
+
+  /* ── Modal ─────────────────────────────────────────────────────── */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 200;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity .18s;
+  }
+  .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+
+  .modal { background: var(--surface); border-radius: 12px; width: 440px; max-width: 92vw; box-shadow: 0 16px 48px rgba(0,0,0,.18); overflow: hidden; transform: scale(.96); transition: transform .18s; }
+  .modal-backdrop.open .modal { transform: scale(1); }
+  .modal-header { padding: 20px 20px 0; display: flex; align-items: center; justify-content: space-between; }
+  .modal-header h3 { font-size: 16px; font-weight: 700; }
+  .modal-body { padding: 16px 20px 20px; }
+  .modal-footer { padding: 0 20px 20px; display: flex; gap: 10px; justify-content: flex-end; }
+
+  .secret-reveal { background: #fef9c3; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+  .secret-reveal p { font-size: 12px; color: #92400e; margin-bottom: 6px; }
+  .secret-reveal code { font-family: monospace; font-size: 12px; word-break: break-all; color: #1a1d27; display: block; }
+
+  .copy-btn { background: none; border: none; cursor: pointer; color: var(--primary); font-size: 12px; font-weight: 600; padding: 4px 0; }
+  .copy-btn:hover { text-decoration: underline; }
+
+  /* ── Toast ─────────────────────────────────────────────────────── */
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(16px);
+    background: #1a1d27; color: #fff; padding: 10px 18px; border-radius: 8px;
+    font-size: 13px; font-weight: 500; z-index: 300; opacity: 0; transition: opacity .2s, transform .2s;
+    pointer-events: none; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.error { background: var(--danger); }
+
+  /* ── Confirm dialog ────────────────────────────────────────────── */
+  .confirm-text { font-size: 14px; color: var(--text-2); line-height: 1.6; }
+  .confirm-name { font-weight: 700; color: var(--text); }
+
+  /* inline toggle */
+  .toggle { position: relative; display: inline-block; width: 38px; height: 22px; }
+  .toggle input { display: none; }
+  .toggle-track { position: absolute; inset: 0; border-radius: 99px; background: #d1d5db; cursor: pointer; transition: background .2s; }
+  .toggle input:checked + .toggle-track { background: var(--success); }
+  .toggle-thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.2); pointer-events: none; }
+  .toggle input:checked ~ .toggle-thumb { transform: translateX(16px); }
+
+  .inline-err { color: var(--danger); font-size: 12px; margin-top: 8px; min-height: 16px; }
+
+  textarea { width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; resize: vertical; min-height: 72px; outline: none; transition: border-color .15s; font-family: 'SF Mono', 'Fira Code', monospace; }
+  textarea:focus { border-color: var(--primary); }
+  .origin-chip  { display: inline-block; background: #eef1fd; color: var(--primary); font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; font-family: 'SF Mono', 'Fira Code', monospace; white-space: nowrap; }
+  .origin-empty { color: var(--text-3); font-style: italic; }
+</style>
+</head>
+<body>
+
+<!-- Login screen -->
+<div id="login-screen">
+  <div class="login-card">
+    <h1>Relay</h1>
+    <p>Operator dashboard — sign in to continue</p>
+    <div class="field">
+      <label>Email</label>
+      <input type="email" id="login-email" autocomplete="email" placeholder="admin@example.com">
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input type="password" id="login-password" autocomplete="current-password" placeholder="••••••••">
+    </div>
+    <button class="btn btn-primary btn-full" id="login-btn" onclick="doLogin()">Sign in</button>
+    <div class="error-msg" id="login-err"></div>
+  </div>
+</div>
+
+<!-- App shell -->
+<div id="app" class="hidden">
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <span>Relay</span>
+      <small>Operator Dashboard</small>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-item active" onclick="showView('tenants')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Tenants
+      </div>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="operator-info">
+        <div class="op-avatar" id="op-avatar">?</div>
+        <div style="flex:1;min-width:0">
+          <div class="op-name"  id="op-name">—</div>
+          <div class="op-email" id="op-email">—</div>
+        </div>
+        <button class="btn-logout" onclick="doLogout()" title="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <!-- Tenants view -->
+    <div id="view-tenants" style="display:flex;flex-direction:column;height:100%;overflow:hidden;">
+      <div class="topbar">
+        <h2>Tenants</h2>
+        <div class="topbar-actions">
+          <button class="btn btn-outline btn-sm" onclick="loadTenants()">↻ Refresh</button>
+          <button class="btn btn-primary btn-sm" onclick="openProvisionModal()">+ New Tenant</button>
+        </div>
+      </div>
+      <div class="content">
+        <div class="card">
+          <div class="table-toolbar">
+            <div>
+              <span style="font-weight:700;font-size:14px">All Tenants</span>
+              <span id="tenant-count"></span>
+            </div>
+          </div>
+          <div id="table-loading">Loading...</div>
+          <div id="table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>API Key</th>
+                  <th>Created</th>
+                  <th>Connections</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tenant-tbody"></tbody>
+            </table>
+            <div id="empty-state" class="empty-state hidden">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#d1d5db" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+              <p>No tenants yet. Create the first one!</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Drawer overlay -->
+<div class="drawer-overlay" id="drawer-overlay" onclick="closeDrawer()"></div>
+
+<!-- Tenant detail drawer -->
+<div class="drawer" id="drawer">
+  <div class="drawer-header">
+    <div class="drawer-header-info">
+      <div class="drawer-title"  id="d-name">—</div>
+      <div class="drawer-subtitle" id="d-id">—</div>
+    </div>
+    <button class="btn-close" onclick="closeDrawer()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="drawer-tabs">
+    <button class="tab-btn active" onclick="switchTab('overview')">Overview</button>
+    <button class="tab-btn" onclick="switchTab('usage')">Usage</button>
+    <button class="tab-btn" onclick="switchTab('webhook')">Webhook</button>
+    <button class="tab-btn" onclick="switchTab('danger')">Danger</button>
+  </div>
+  <div class="drawer-body">
+
+    <!-- Overview tab -->
+    <div class="tab-panel active" id="tab-overview">
+      <div class="info-row">
+        <span class="info-label">Name</span>
+        <span class="info-value" id="ov-name-display">
+          <span id="ov-name-text">—</span>
+          <button class="btn btn-outline btn-sm" onclick="startEditName()">Edit</button>
+        </span>
+      </div>
+      <div class="info-row" id="ov-edit-row" style="display:none">
+        <span class="info-label"></span>
+        <span class="info-value">
+          <div class="edit-name-form">
+            <input type="text" id="ov-name-input" maxlength="200" placeholder="Tenant name">
+            <button class="btn btn-primary btn-sm" onclick="saveName()">Save</button>
+            <button class="btn btn-outline btn-sm" onclick="cancelEditName()">Cancel</button>
+          </div>
+        </span>
+      </div>
+      <div class="inline-err" id="ov-name-err"></div>
+      <div class="info-row">
+        <span class="info-label">Status</span>
+        <span class="info-value" id="ov-status-cell">
+          <label class="toggle">
+            <input type="checkbox" id="ov-active-toggle" onchange="toggleActive()">
+            <div class="toggle-track"></div>
+            <div class="toggle-thumb"></div>
+          </label>
+          <span id="ov-active-label">—</span>
+        </span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">API Key</span>
+        <span class="info-value mono" id="ov-api-key">—</span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Created</span>
+        <span class="info-value" id="ov-created">—</span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Last updated</span>
+        <span class="info-value" id="ov-updated">—</span>
+      </div>
+      <div class="info-row">
+        <span class="info-label">Allowed Origins</span>
+        <span class="info-value" id="ov-origins-display">
+          <span id="ov-origins-text" style="display:flex;flex-wrap:wrap;gap:4px;flex:1"></span>
+          <button class="btn btn-outline btn-sm" onclick="startEditOrigins()" style="flex-shrink:0">Edit</button>
+        </span>
+      </div>
+      <div class="info-row" id="ov-origins-edit-row" style="display:none;align-items:flex-start">
+        <span class="info-label" style="padding-top:8px"></span>
+        <span class="info-value" style="flex-direction:column;align-items:flex-start;gap:8px">
+          <textarea id="ov-origins-input" placeholder="https://app.example.com&#10;One origin per line — blank to clear all"></textarea>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary btn-sm" onclick="saveOrigins()">Save</button>
+            <button class="btn btn-outline btn-sm" onclick="cancelEditOrigins()">Cancel</button>
+          </div>
+        </span>
+      </div>
+      <div class="inline-err" id="ov-origins-err"></div>
+    </div>
+
+    <!-- Usage tab -->
+    <div class="tab-panel" id="tab-usage">
+      <div id="usage-loading" style="color:var(--text-3);padding:16px 0">Loading usage...</div>
+      <div id="usage-content" style="display:none">
+        <div class="stat-grid">
+          <div class="stat-card">
+            <div class="stat-label">MAU</div>
+            <div class="stat-value" id="u-mau">—</div>
+            <div class="stat-sub">Monthly active users</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Messages (30d)</div>
+            <div class="stat-value" id="u-msgs">—</div>
+            <div class="stat-sub">Total sent</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Active sockets</div>
+            <div class="stat-value" id="u-conns">—</div>
+            <div class="stat-sub">Right now</div>
+          </div>
+        </div>
+        <div class="chart-title">Message volume — last 30 days</div>
+        <div id="usage-chart"></div>
+      </div>
+    </div>
+
+    <!-- Webhook tab -->
+    <div class="tab-panel" id="tab-webhook">
+      <div id="webhook-loading" style="color:var(--text-3);padding:16px 0">Loading...</div>
+      <div id="webhook-none"    style="display:none;color:var(--text-3);font-size:13px;padding:8px 0">No webhook configured for this tenant.</div>
+      <div id="webhook-content" style="display:none">
+        <div class="info-row">
+          <span class="info-label">URL</span>
+          <span class="info-value"><div class="webhook-url" id="wh-url">—</div></span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">Events</span>
+          <span class="info-value" id="wh-events">—</span>
+        </div>
+        <div style="margin-top:20px">
+          <button class="btn btn-danger btn-sm" onclick="deleteWebhook()">Remove webhook</button>
+          <div class="inline-err" id="wh-err"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Danger tab -->
+    <div class="tab-panel" id="tab-danger">
+      <div class="danger-section">
+        <h4>Rotate API Secret</h4>
+        <p>Generates a new API secret and immediately invalidates the old one. The new secret will be shown once — save it securely.</p>
+        <button class="btn btn-outline btn-sm" onclick="confirmRotateSecret()">Rotate secret</button>
+        <div class="inline-err" id="rot-err"></div>
+      </div>
+      <div class="danger-section">
+        <h4>Delete Tenant</h4>
+        <p>Permanently deletes this tenant and all associated data — messages, conversations, users. This action cannot be undone.</p>
+        <button class="btn btn-danger btn-sm" onclick="confirmDeleteTenant()">Delete tenant</button>
+        <div class="inline-err" id="del-err"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Provision modal -->
+<div class="modal-backdrop" id="provision-modal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <h3>New Tenant</h3>
+      <button class="btn-close" onclick="closeModal('provision-modal')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>Tenant name</label>
+        <input type="text" id="provision-name" maxlength="200" placeholder="e.g. Acme Corp">
+      </div>
+      <div class="field">
+        <label>Allowed origins <span style="font-weight:400;color:var(--text-3)">(optional)</span></label>
+        <textarea id="provision-origins" style="min-height:64px" placeholder="https://app.example.com&#10;One per line — browser domains allowed to connect"></textarea>
+      </div>
+      <div class="inline-err" id="provision-err"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('provision-modal')">Cancel</button>
+      <button class="btn btn-primary" id="provision-btn" onclick="doProvision()">Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- Secret reveal modal (provision success / rotate) -->
+<div class="modal-backdrop" id="secret-modal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <h3 id="secret-modal-title">Tenant created</h3>
+      <button class="btn-close" onclick="closeModal('secret-modal')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p id="secret-modal-intro" style="font-size:13px;color:var(--text-2);margin-bottom:4px"></p>
+      <div class="secret-reveal">
+        <p>Copy this API secret now — it will not be shown again.</p>
+        <code id="secret-modal-secret">—</code>
+      </div>
+      <button class="copy-btn" onclick="copySecret()">Copy to clipboard</button>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="closeModal('secret-modal')">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm delete modal -->
+<div class="modal-backdrop" id="confirm-delete-modal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <h3>Delete tenant?</h3>
+    </div>
+    <div class="modal-body">
+      <p class="confirm-text">
+        This will permanently delete <span class="confirm-name" id="confirm-delete-name">—</span> and all associated data. This action cannot be undone.
+      </p>
+      <div class="inline-err" id="confirm-del-err"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('confirm-delete-modal')">Cancel</button>
+      <button class="btn btn-danger" id="confirm-del-btn" onclick="executeDeleteTenant()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────────
+let token        = null;
+let operator     = null;
+let tenants      = [];
+let selectedId   = null;
+let selectedDoc  = null;
+let activeTab    = 'overview';
+let toastTimer   = null;
+
+const API = '/admin/api';
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+function $(id) { return document.getElementById(id); }
+
+function apiFetch(path, opts = {}) {
+  return fetch(API + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+}
+
+function showToast(msg, isErr = false) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'show' + (isErr ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, 3200);
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function maskKey(key) {
+  if (!key) return '—';
+  return key.slice(0, 8) + '…' + key.slice(-4);
+}
+
+// ── Auth ───────────────────────────────────────────────────────────────────────
+function getStoredToken() {
+  try { return localStorage.getItem('relay_op_token'); } catch { return null; }
+}
+
+function setStoredToken(t) {
+  try { localStorage.setItem('relay_op_token', t); } catch {}
+}
+
+function removeStoredToken() {
+  try { localStorage.removeItem('relay_op_token'); } catch {}
+}
+
+function parseJwt(t) {
+  try { return JSON.parse(atob(t.split('.')[1])); } catch { return null; }
+}
+
+async function doLogin() {
+  const email    = $('login-email').value.trim();
+  const password = $('login-password').value;
+  const errEl    = $('login-err');
+  const btn      = $('login-btn');
+
+  errEl.textContent = '';
+  if (!email || !password) { errEl.textContent = 'Email and password are required.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = 'Signing in…';
+
+  try {
+    const res  = await fetch('/admin/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) { errEl.textContent = data.error || 'Login failed.'; return; }
+
+    token    = data.token;
+    operator = data.operator;
+    setStoredToken(token);
+    enterApp();
+  } catch {
+    errEl.textContent = 'Network error. Please try again.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sign in';
+  }
+}
+
+$('login-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+$('login-email').addEventListener('keydown',    (e) => { if (e.key === 'Enter') $('login-password').focus(); });
+
+function doLogout() {
+  token    = null;
+  operator = null;
+  removeStoredToken();
+  $('app').classList.add('hidden');
+  $('login-screen').classList.remove('hidden');
+  $('login-email').value    = '';
+  $('login-password').value = '';
+  $('login-err').textContent = '';
+  closeDrawer();
+}
+
+function enterApp() {
+  $('login-screen').classList.add('hidden');
+  $('app').classList.remove('hidden');
+
+  if (operator) {
+    $('op-name').textContent  = operator.name  || '—';
+    $('op-email').textContent = operator.email || '—';
+    $('op-avatar').textContent = (operator.name || '?')[0].toUpperCase();
+  }
+
+  loadTenants();
+}
+
+// ── Tenants ────────────────────────────────────────────────────────────────────
+async function loadTenants() {
+  $('table-loading').style.display = 'block';
+  $('table-wrap').style.display    = 'none';
+
+  try {
+    const res  = await apiFetch('/tenants');
+    if (res.status === 401) { doLogout(); return; }
+    const data = await res.json();
+    tenants = data.tenants || [];
+    renderTenants();
+  } catch {
+    showToast('Failed to load tenants', true);
+    $('table-loading').textContent = 'Failed to load tenants.';
+  }
+}
+
+function renderTenants() {
+  $('table-loading').style.display = 'none';
+  $('table-wrap').style.display    = 'block';
+
+  const tbody  = $('tenant-tbody');
+  const empty  = $('empty-state');
+  const count  = $('tenant-count');
+
+  count.textContent = `(${tenants.length})`;
+  tbody.innerHTML   = '';
+
+  if (!tenants.length) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  for (const t of tenants) {
+    const tr = document.createElement('tr');
+    if (t._id === selectedId) tr.classList.add('selected');
+    tr.innerHTML = `
+      <td><strong>${esc(t.name)}</strong></td>
+      <td><span class="badge ${t.active ? 'badge-active' : 'badge-inactive'}">${t.active ? 'Active' : 'Inactive'}</span></td>
+      <td class="mono">${esc(maskKey(t.apiKey))}</td>
+      <td>${esc(fmtDate(t.createdAt))}</td>
+      <td id="conn-${esc(t._id)}">—</td>
+      <td><button class="btn btn-outline btn-sm" onclick="event.stopPropagation();openDrawer('${esc(t._id)}')">View</button></td>
+    `;
+    tr.addEventListener('click', () => openDrawer(t._id));
+    tbody.appendChild(tr);
+  }
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ── Drawer ─────────────────────────────────────────────────────────────────────
+function openDrawer(id) {
+  selectedId  = id;
+  selectedDoc = tenants.find(t => t._id === id) || null;
+  renderTenants();
+
+  if (!selectedDoc) return;
+  const t = selectedDoc;
+
+  $('d-name').textContent    = t.name;
+  $('d-id').textContent      = t._id;
+  $('ov-name-text').textContent = t.name;
+  $('ov-api-key').textContent   = t.apiKey;
+  $('ov-created').textContent   = fmtDate(t.createdAt);
+  $('ov-updated').textContent   = t.updatedAt ? fmtDate(t.updatedAt) : '—';
+
+  const toggle = $('ov-active-toggle');
+  toggle.checked = t.active;
+  $('ov-active-label').textContent = t.active ? 'Active' : 'Inactive';
+
+  cancelEditName();
+  $('ov-name-err').textContent = '';
+
+  const origins = t.allowedOrigins || [];
+  $('ov-origins-text').innerHTML = origins.length
+    ? origins.map(o => `<span class="origin-chip">${esc(o)}</span>`).join('')
+    : '<span class="origin-empty">None</span>';
+  cancelEditOrigins();
+  $('ov-origins-err').textContent = '';
+
+  switchTab('overview');
+
+  $('drawer').classList.add('open');
+  $('drawer-overlay').classList.add('open');
+}
+
+function closeDrawer() {
+  $('drawer').classList.remove('open');
+  $('drawer-overlay').classList.remove('open');
+  selectedId  = null;
+  selectedDoc = null;
+  renderTenants();
+}
+
+function switchTab(name) {
+  activeTab = name;
+  document.querySelectorAll('.tab-btn').forEach((b, i) => {
+    const names = ['overview','usage','webhook','danger'];
+    b.classList.toggle('active', names[i] === name);
+  });
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  $('tab-' + name).classList.add('active');
+
+  if (name === 'usage')   loadUsage();
+  if (name === 'webhook') loadWebhook();
+}
+
+// ── Overview: edit name ────────────────────────────────────────────────────────
+function startEditName() {
+  $('ov-name-display').style.display = 'none';
+  $('ov-edit-row').style.display     = 'flex';
+  $('ov-name-input').value = selectedDoc?.name || '';
+  $('ov-name-input').focus();
+}
+
+function cancelEditName() {
+  $('ov-name-display').style.display = '';
+  $('ov-edit-row').style.display     = 'none';
+  $('ov-name-err').textContent = '';
+}
+
+async function saveName() {
+  const name = $('ov-name-input').value.trim();
+  $('ov-name-err').textContent = '';
+  if (!name) { $('ov-name-err').textContent = 'Name cannot be blank.'; return; }
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}`, { method: 'PATCH', body: { name } });
+    const data = await res.json();
+    if (!res.ok) { $('ov-name-err').textContent = data.error || 'Update failed.'; return; }
+
+    const t = data.tenant;
+    updateLocalTenant(t);
+    selectedDoc = t;
+    $('d-name').textContent        = t.name;
+    $('ov-name-text').textContent  = t.name;
+    cancelEditName();
+    showToast('Name updated');
+  } catch {
+    $('ov-name-err').textContent = 'Network error.';
+  }
+}
+
+// ── Overview: edit allowed origins ────────────────────────────────────────────
+function startEditOrigins() {
+  $('ov-origins-display').style.display  = 'none';
+  $('ov-origins-edit-row').style.display = 'flex';
+  $('ov-origins-input').value = (selectedDoc?.allowedOrigins || []).join('\n');
+  $('ov-origins-input').focus();
+}
+
+function cancelEditOrigins() {
+  $('ov-origins-display').style.display  = '';
+  $('ov-origins-edit-row').style.display = 'none';
+  $('ov-origins-err').textContent = '';
+}
+
+async function saveOrigins() {
+  const raw = $('ov-origins-input').value;
+  const allowedOrigins = raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  $('ov-origins-err').textContent = '';
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}`, { method: 'PATCH', body: { allowedOrigins } });
+    const data = await res.json();
+    if (!res.ok) { $('ov-origins-err').textContent = data.error || 'Update failed.'; return; }
+
+    const t = data.tenant;
+    updateLocalTenant(t);
+    selectedDoc = t;
+
+    const updated = t.allowedOrigins || [];
+    $('ov-origins-text').innerHTML = updated.length
+      ? updated.map(o => `<span class="origin-chip">${esc(o)}</span>`).join('')
+      : '<span class="origin-empty">None</span>';
+
+    cancelEditOrigins();
+    showToast('Allowed origins updated');
+  } catch {
+    $('ov-origins-err').textContent = 'Network error.';
+  }
+}
+
+// ── Overview: toggle active ────────────────────────────────────────────────────
+async function toggleActive() {
+  const active = $('ov-active-toggle').checked;
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}`, { method: 'PATCH', body: { active } });
+    const data = await res.json();
+    if (!res.ok) {
+      $('ov-active-toggle').checked = !active;
+      showToast(data.error || 'Update failed.', true);
+      return;
+    }
+
+    updateLocalTenant(data.tenant);
+    selectedDoc = data.tenant;
+    $('ov-active-label').textContent = active ? 'Active' : 'Inactive';
+    showToast(active ? 'Tenant activated' : 'Tenant deactivated');
+  } catch {
+    $('ov-active-toggle').checked = !active;
+    showToast('Network error', true);
+  }
+}
+
+function updateLocalTenant(updated) {
+  const idx = tenants.findIndex(t => t._id === updated._id);
+  if (idx !== -1) tenants[idx] = updated;
+  renderTenants();
+}
+
+// ── Usage tab ─────────────────────────────────────────────────────────────────
+async function loadUsage() {
+  if (!selectedId) return;
+  $('usage-loading').style.display  = 'block';
+  $('usage-content').style.display  = 'none';
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}/usage`);
+    if (!res.ok) { $('usage-loading').textContent = 'Failed to load usage.'; return; }
+    const { usage } = await res.json();
+
+    $('u-mau').textContent   = (usage.mau   ?? 0).toLocaleString();
+    $('u-msgs').textContent  = (usage.totalMessages30d ?? 0).toLocaleString();
+    $('u-conns').textContent = (usage.activeConnections ?? 0).toLocaleString();
+
+    // Also update connections column in table
+    const connCell = $('conn-' + selectedId);
+    if (connCell) connCell.textContent = (usage.activeConnections ?? 0).toLocaleString();
+
+    renderChart(usage.messageVolume || {});
+
+    $('usage-loading').style.display = 'none';
+    $('usage-content').style.display = 'block';
+  } catch {
+    $('usage-loading').textContent = 'Failed to load usage.';
+  }
+}
+
+function renderChart(volumeMap) {
+  const container = $('usage-chart');
+  const entries   = Object.entries(volumeMap).sort(([a],[b]) => a < b ? -1 : 1);
+
+  if (!entries.length) {
+    container.innerHTML = '<div class="chart-empty">No messages in the last 30 days.</div>';
+    return;
+  }
+
+  const max = Math.max(...entries.map(([,v]) => v), 1);
+  const bars = entries.map(([date, count]) => {
+    const pct = Math.round((count / max) * 100);
+    const d   = date.slice(5);
+    return `<div class="bar" style="height:${Math.max(pct,2)}%"><div class="bar-tooltip">${d}: ${count}</div></div>`;
+  }).join('');
+
+  container.innerHTML = `<div class="bar-chart">${bars}</div>`;
+}
+
+// ── Webhook tab ────────────────────────────────────────────────────────────────
+async function loadWebhook() {
+  if (!selectedId) return;
+  $('webhook-loading').style.display = 'block';
+  $('webhook-none').style.display    = 'none';
+  $('webhook-content').style.display = 'none';
+
+  try {
+    const res = await apiFetch(`/tenants/${selectedId}/webhook`);
+    $('webhook-loading').style.display = 'none';
+
+    if (res.status === 404) { $('webhook-none').style.display = 'block'; return; }
+    if (!res.ok) { $('webhook-loading').textContent = 'Failed to load webhook.'; return; }
+
+    const { webhook } = await res.json();
+    $('wh-url').textContent = webhook.url;
+    const events = (webhook.events || []);
+    $('wh-events').innerHTML = events.length
+      ? events.map(e => `<span class="event-chip">${esc(e)}</span>`).join('')
+      : '<span style="color:var(--text-3)">None</span>';
+    $('wh-err').textContent = '';
+    $('webhook-content').style.display = 'block';
+  } catch {
+    $('webhook-loading').textContent = 'Failed to load webhook.';
+  }
+}
+
+async function deleteWebhook() {
+  $('wh-err').textContent = '';
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}/webhook`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) { $('wh-err').textContent = data.error || 'Delete failed.'; return; }
+    showToast('Webhook removed');
+    $('webhook-content').style.display = 'none';
+    $('webhook-none').style.display    = 'block';
+  } catch {
+    $('wh-err').textContent = 'Network error.';
+  }
+}
+
+// ── Danger: rotate secret ─────────────────────────────────────────────────────
+async function confirmRotateSecret() {
+  $('rot-err').textContent = '';
+  if (!confirm(`Rotate the API secret for "${selectedDoc?.name}"? The old secret will stop working immediately.`)) return;
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}/rotate-secret`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) { $('rot-err').textContent = data.error || 'Rotate failed.'; return; }
+
+    showSecretModal('Secret rotated', `New API secret for "${selectedDoc?.name}":`, data.tenant.apiSecret);
+    updateLocalTenant(data.tenant);
+    selectedDoc = data.tenant;
+  } catch {
+    $('rot-err').textContent = 'Network error.';
+  }
+}
+
+// ── Danger: delete tenant ─────────────────────────────────────────────────────
+function confirmDeleteTenant() {
+  $('del-err').textContent = '';
+  $('confirm-delete-name').textContent = selectedDoc?.name || '—';
+  $('confirm-del-err').textContent = '';
+  openModal('confirm-delete-modal');
+}
+
+async function executeDeleteTenant() {
+  $('confirm-del-err').textContent = '';
+  const btn = $('confirm-del-btn');
+  btn.disabled = true;
+
+  try {
+    const res  = await apiFetch(`/tenants/${selectedId}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) { $('confirm-del-err').textContent = data.error || 'Delete failed.'; btn.disabled = false; return; }
+
+    closeModal('confirm-delete-modal');
+    closeDrawer();
+    tenants = tenants.filter(t => t._id !== data.id);
+    renderTenants();
+    showToast(`"${data.name}" deleted`);
+  } catch {
+    $('confirm-del-err').textContent = 'Network error.';
+    btn.disabled = false;
+  }
+}
+
+// ── Provision ─────────────────────────────────────────────────────────────────
+function openProvisionModal() {
+  $('provision-name').value      = '';
+  $('provision-origins').value   = '';
+  $('provision-err').textContent = '';
+  $('provision-btn').disabled    = false;
+  openModal('provision-modal');
+  setTimeout(() => $('provision-name').focus(), 80);
+}
+
+async function doProvision() {
+  const name           = $('provision-name').value.trim();
+  const allowedOrigins = $('provision-origins').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  $('provision-err').textContent = '';
+  if (!name) { $('provision-err').textContent = 'Name is required.'; return; }
+
+  const btn = $('provision-btn');
+  btn.disabled = true;
+
+  try {
+    const body = { name };
+    if (allowedOrigins.length) body.allowedOrigins = allowedOrigins;
+    const res  = await apiFetch('/tenants', { method: 'POST', body });
+    const data = await res.json();
+    if (!res.ok) { $('provision-err').textContent = data.error || 'Failed to create tenant.'; btn.disabled = false; return; }
+
+    closeModal('provision-modal');
+
+    const t = data.tenant;
+    tenants.unshift({ ...t, apiSecret: undefined });
+    renderTenants();
+
+    showSecretModal('Tenant created', `API secret for "${esc(t.name)}":`, t.apiSecret);
+  } catch {
+    $('provision-err').textContent = 'Network error.';
+    btn.disabled = false;
+  }
+}
+
+$('provision-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') doProvision(); });
+
+// ── Secret modal ───────────────────────────────────────────────────────────────
+function showSecretModal(title, intro, secret) {
+  $('secret-modal-title').textContent  = title;
+  $('secret-modal-intro').textContent  = intro;
+  $('secret-modal-secret').textContent = secret || '—';
+  openModal('secret-modal');
+}
+
+function copySecret() {
+  const s = $('secret-modal-secret').textContent;
+  navigator.clipboard.writeText(s).then(() => showToast('Copied!')).catch(() => showToast('Copy failed', true));
+}
+
+// ── Modal helpers ──────────────────────────────────────────────────────────────
+function openModal(id) { $(id).classList.add('open'); }
+function closeModal(id) { $(id).classList.remove('open'); }
+
+document.querySelectorAll('.modal-backdrop').forEach(m => {
+  m.addEventListener('click', (e) => { if (e.target === m) closeModal(m.id); });
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-backdrop.open').forEach(m => closeModal(m.id));
+    if ($('drawer').classList.contains('open')) closeDrawer();
+  }
+});
+
+// ── View switch ────────────────────────────────────────────────────────────────
+function showView(name) {
+  // Only "tenants" view for now — extend here for future views
+}
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+(function init() {
+  const stored = getStoredToken();
+  if (!stored) return;
+
+  const payload = parseJwt(stored);
+  if (!payload || payload.exp * 1000 < Date.now()) { removeStoredToken(); return; }
+
+  token    = stored;
+  operator = { id: payload.sub, email: payload.email, name: payload.name };
+  enterApp();
+})();
+</script>
+</body>
+</html>

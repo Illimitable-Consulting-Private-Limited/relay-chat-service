@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Relay Demo",
+    "slug": "relay-demo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": { "supportsTablet": false },
+    "android": { "package": "com.example.relaydemo" }
+  }
+}
