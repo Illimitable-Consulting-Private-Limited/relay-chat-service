@@ -206,7 +206,7 @@ The binary embeds the admin UI, OpenAPI spec, and SDK. No source files need to b
 npm test   # requires a local MongoDB instance; uses relay_test database
 ```
 
-209 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, file uploads, Socket.IO events, webhooks, operator dashboard, and CORS management.
+212 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, file uploads, Socket.IO events, webhooks, operator dashboard, and CORS management.
 
 ---
 

@@ -80,17 +80,68 @@ describe('GET /v1/conversations', () => {
     const t      = await createTenant('List App');
     const alice  = signToken('alice', 'Alice', t.apiSecret);
     const bob    = signToken('bob',   'Bob',   t.apiSecret);
-    const carol  = signToken('carol', 'Carol', t.apiSecret);
 
-    // alice↔bob, alice↔carol, but bob↔carol should NOT appear for alice
     await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: 'bob' });
     await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: 'carol' });
-    // create a bob↔carol DM using bob's token
     await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, bob)).send({ recipientId: 'carol' });
 
     const res = await request(app).get('/v1/conversations').set(chatHeaders(t.apiKey, alice));
     expect(res.status).toBe(200);
     expect(res.body.conversations.length).toBe(2);
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it('returns nextCursor when more conversations exist', async () => {
+    const t     = await createTenant('Pagination App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    // Create 3 conversations for alice
+    for (const id of ['bob', 'carol', 'dave']) {
+      await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: id });
+    }
+
+    const res = await request(app)
+      .get('/v1/conversations?limit=2')
+      .set(chatHeaders(t.apiKey, alice));
+
+    expect(res.status).toBe(200);
+    expect(res.body.conversations.length).toBe(2);
+    expect(typeof res.body.nextCursor).toBe('string');
+  });
+
+  it('loads the next page using nextCursor', async () => {
+    const t     = await createTenant('Pagination App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    for (const id of ['bob', 'carol', 'dave']) {
+      await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: id });
+    }
+
+    const page1 = await request(app)
+      .get('/v1/conversations?limit=2')
+      .set(chatHeaders(t.apiKey, alice));
+
+    const page2 = await request(app)
+      .get(`/v1/conversations?limit=2&before=${page1.body.nextCursor}`)
+      .set(chatHeaders(t.apiKey, alice));
+
+    expect(page2.status).toBe(200);
+    expect(page2.body.conversations.length).toBe(1);
+    expect(page2.body.nextCursor).toBeNull();
+
+    // No overlap between pages
+    const ids1 = page1.body.conversations.map(c => c._id);
+    const ids2 = page2.body.conversations.map(c => c._id);
+    expect(ids1.some(id => ids2.includes(id))).toBe(false);
+  });
+
+  it('rejects limit above 50', async () => {
+    const t     = await createTenant('Pagination App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+    const res   = await request(app)
+      .get('/v1/conversations?limit=100')
+      .set(chatHeaders(t.apiKey, alice));
+    expect(res.status).toBe(400);
   });
 });
 

@@ -186,8 +186,14 @@ export interface UnreadCountsResult {
   totalMentions: number;
 }
 
+export interface GetConversationsOptions {
+  limit?:  number;
+  before?: string;
+}
+
 export interface ConversationsResult {
   conversations: Conversation[];
+  nextCursor:    string | null;
 }
 
 // ─── RelayChannel ─────────────────────────────────────────────────────────────
@@ -280,7 +286,7 @@ export declare class RelayClient {
 
   groupChannel(opts: { name: string; members: string[] }): RelayGroupChannel;
 
-  getConversations():  Promise<ConversationsResult>;
+  getConversations(opts?: GetConversationsOptions): Promise<ConversationsResult>;
   getUnreadCounts():   Promise<UnreadCountsResult>;
 }
 

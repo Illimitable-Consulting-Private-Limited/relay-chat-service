@@ -992,10 +992,19 @@ class RelayClient {
 
   /**
    * getConversations
-   * Returns all conversations (DMs and groups) for the current user.
+   * Returns conversations for the current user, sorted by most recently active.
+   *
+   * @param {{ limit?: number, before?: string }} [opts]
+   *   limit  — conversations per page (default 20, max 50)
+   *   before — nextCursor value from a previous call to load the next page
+   * @returns {{ conversations: Conversation[], nextCursor: string | null }}
    */
-  async getConversations() {
-    return this._fetch('/v1/conversations');
+  async getConversations({ limit, before } = {}) {
+    const params = new URLSearchParams();
+    if (limit)  params.set('limit', String(limit));
+    if (before) params.set('before', before);
+    const qs = params.toString();
+    return this._fetch(`/v1/conversations${qs ? `?${qs}` : ''}`);
   }
 
   /**

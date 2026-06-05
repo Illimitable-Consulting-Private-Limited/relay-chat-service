@@ -17,17 +17,43 @@ const router = express.Router();
 
 /**
  * GET /v1/conversations
- * Lists all conversations the current user participates in,
- * within their tenant only.
+ * Lists conversations the current user participates in, sorted by most
+ * recently active. Supports cursor-based pagination.
+ *
+ * Query params:
+ *   limit  — conversations per page (default 20, max 50)
+ *   before — cursor ISO timestamp returned as nextCursor from a prior call
+ *
+ * Response:
+ *   { conversations: [...], nextCursor: string | null }
+ *   nextCursor is null when the end of the list has been reached.
  */
-router.get('/', async (req, res) => {
+router.get('/', validate({}, {
+  limit:  { type: 'numeric', min: 1, max: 50 },
+  before: { type: 'isoDate' },
+}), async (req, res) => {
   try {
-    const conversations = await Conversation.find({
+    const limit = Math.min(parseInt(req.query.limit, 10) || 20, 50);
+
+    const filter = {
       tenantId:     req.tenant.apiKey,
       participants: req.user.id,
-    }).sort({ 'lastMessage.sentAt': -1, updatedAt: -1 });
+    };
+    if (req.query.before) {
+      filter.updatedAt = { $lt: new Date(req.query.before) };
+    }
 
-    res.json({ conversations });
+    const conversations = await Conversation.find(filter)
+      .sort({ updatedAt: -1 })
+      .limit(limit + 1);
+
+    const hasMore      = conversations.length > limit;
+    const page         = hasMore ? conversations.slice(0, limit) : conversations;
+    const nextCursor   = hasMore
+      ? page[page.length - 1].updatedAt.toISOString()
+      : null;
+
+    res.json({ conversations: page, nextCursor });
   } catch (err) {
     req.log.error({ err }, 'GET /conversations failed');
     res.status(500).json({ error: 'Failed to fetch conversations.', code: CODES.INTERNAL_ERROR });

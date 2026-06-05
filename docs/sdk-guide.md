@@ -483,9 +483,29 @@ Returns a `RelayChannel` for a group conversation. Call `.watch()` to activate.
 | `name` | `string` | Group display name |
 | `members` | `string[]` | Other participant IDs (caller is always included) |
 
-### `client.getConversations()`
+### `client.getConversations(opts?)`
 
-Returns `{ conversations: Conversation[] }` — all conversations the user participates in.
+Returns conversations for the current user sorted by most recently active, with cursor-based pagination.
+
+```js
+// First page (default limit: 20)
+const { conversations, nextCursor } = await client.getConversations();
+
+// Next page
+if (nextCursor) {
+  const page2 = await client.getConversations({ before: nextCursor });
+}
+
+// Custom page size (max 50)
+const { conversations } = await client.getConversations({ limit: 10 });
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `limit` | number | 20 | Conversations per page (max 50) |
+| `before` | string | — | `nextCursor` from the previous call |
+
+Returns `{ conversations: Conversation[], nextCursor: string \| null }`. `nextCursor` is `null` when the end of the list is reached.
 
 ### `client.getUnreadCounts()`
 
