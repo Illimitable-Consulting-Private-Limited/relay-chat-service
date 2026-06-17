@@ -3,6 +3,8 @@ const Conversation          = require('../models/Conversation');
 const Message               = require('../models/Message');
 const UserConversationState = require('../models/UserConversationState');
 const Block                 = require('../models/Block');
+const presence              = require('../store/presence');
+const statusStore           = require('../store/status');
 const { validate, validateObjectId } = require('../middleware/validate');
 const { CODES } = require('../errors');
 
@@ -53,7 +55,17 @@ router.get('/', validate({}, {
       ? page[page.length - 1].updatedAt.toISOString()
       : null;
 
-    res.json({ conversations: page, nextCursor });
+    const participantIds = [...new Set(
+      page.flatMap((c) => c.participants).filter((p) => p !== req.user.id)
+    )];
+    const [presenceMap, statusMap] = participantIds.length
+      ? await Promise.all([
+          presence.getPresenceMap(req.tenant.apiKey, participantIds),
+          statusStore.getStatusMap(req.tenant.apiKey, participantIds),
+        ])
+      : [{}, {}];
+
+    res.json({ conversations: page, nextCursor, presenceMap, statusMap });
   } catch (err) {
     req.log.error({ err }, 'GET /conversations failed');
     res.status(500).json({ error: 'Failed to fetch conversations.', code: CODES.INTERNAL_ERROR });

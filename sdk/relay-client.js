@@ -895,8 +895,10 @@ class RelayClient {
     }
 
     // Route user-scoped events to client-level handlers
-    this._socket.on('unread:update',    (data) => this._emit('unread.update',    data));
-    this._socket.on('mention:received', (data) => this._emit('mention.received', data));
+    this._socket.on('unread:update',         (data) => this._emit('unread.update',          data));
+    this._socket.on('mention:received',      (data) => this._emit('mention.received',       data));
+    this._socket.on('user:presence:changed', (data) => this._emit('user.presence.changed',  data));
+    this._socket.on('user:status:changed',   (data) => this._emit('user.status.changed',    data));
 
     // Notify channels when the connection drops unexpectedly
     this._socket.on('disconnect', (reason) => {
@@ -936,8 +938,10 @@ class RelayClient {
    * on / off — client-level event listener for user-scoped events.
    *
    * Available events:
-   *   'unread.update'    { conversationId, count } — fired when unread count changes
-   *   'mention.received' { conversationId, messageId, fromUserId } — current user was @mentioned
+   *   'unread.update'          { conversationId, count } — fired when unread count changes
+   *   'mention.received'       { conversationId, messageId, fromUserId } — current user was @mentioned
+   *   'user.presence.changed'  { userId, online: boolean } — any conversation partner comes online/offline
+   *   'user.status.changed'    { userId, status: 'online'|'busy'|'away' } — partner changed their manual status
    */
   on(event, handler) {
     if (!this._handlers[event]) this._handlers[event] = new Set();
@@ -1005,6 +1009,37 @@ class RelayClient {
     if (before) params.set('before', before);
     const qs = params.toString();
     return this._fetch(`/v1/conversations${qs ? `?${qs}` : ''}`);
+  }
+
+  /**
+   * setStatus
+   * Set the current user's manual status. Persists across reconnects.
+   * Broadcasts 'user.status.changed' to all conversation partners.
+   *
+   * @param {'online'|'busy'|'away'} status
+   * @returns {{ status: string }}
+   */
+  async setStatus(status) {
+    return this._fetch('/v1/users/me/status', {
+      method: 'PUT',
+      body:   JSON.stringify({ status }),
+    });
+  }
+
+  /**
+   * getUserPresence
+   * Returns the online/offline state for a list of user IDs.
+   * Equivalent to Stream Chat's queryUsers() with { presence: true }.
+   *
+   * Use this to populate online indicators in your chat list on load,
+   * then keep them live by listening to 'user.presence.changed' events.
+   *
+   * @param {string[]} userIds — up to 100 user IDs
+   * @returns {{ presenceMap: { [userId]: boolean } }}
+   */
+  async getUserPresence(userIds) {
+    const qs = userIds.join(',');
+    return this._fetch(`/v1/users/presence?userIds=${encodeURIComponent(qs)}`);
   }
 
   /**

@@ -91,6 +91,23 @@ describe('GET /v1/conversations', () => {
     expect(res.body.nextCursor).toBeNull();
   });
 
+  it('includes presenceMap for all participants in the page', async () => {
+    const t     = await createTenant('Presence List App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: 'bob' });
+    await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: 'carol' });
+
+    const res = await request(app).get('/v1/conversations').set(chatHeaders(t.apiKey, alice));
+    expect(res.status).toBe(200);
+    expect(res.body.presenceMap).toBeDefined();
+    expect(typeof res.body.presenceMap).toBe('object');
+    // bob and carol are offline; alice (self) is excluded
+    expect(res.body.presenceMap['bob']).toBe(false);
+    expect(res.body.presenceMap['carol']).toBe(false);
+    expect(res.body.presenceMap['alice']).toBeUndefined();
+  });
+
   it('returns nextCursor when more conversations exist', async () => {
     const t     = await createTenant('Pagination App');
     const alice = signToken('alice', 'Alice', t.apiSecret);
@@ -829,5 +846,119 @@ describe('POST /v1/upload', () => {
       .attach('file', Buffer.from('hi'), { filename: 'hi.txt', contentType: 'text/plain' });
 
     expect(res.status).toBe(401);
+  });
+});
+
+// ── User presence ─────────────────────────────────────────────────────────────
+
+describe('GET /v1/users/presence', () => {
+  it('returns presenceMap and statusMap for offline users', async () => {
+    const t     = await createTenant('Presence App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    const res = await request(app)
+      .get('/v1/users/presence?userIds=bob,carol')
+      .set(chatHeaders(t.apiKey, alice));
+
+    expect(res.status).toBe(200);
+    expect(res.body.presenceMap).toEqual({ bob: false, carol: false });
+    expect(res.body.statusMap).toEqual({ bob: 'online', carol: 'online' });
+  });
+
+  it('rejects missing userIds param', async () => {
+    const t     = await createTenant('Presence App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    const res = await request(app)
+      .get('/v1/users/presence')
+      .set(chatHeaders(t.apiKey, alice));
+
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects more than 100 user IDs', async () => {
+    const t     = await createTenant('Presence App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+    const ids   = Array.from({ length: 101 }, (_, i) => `user${i}`).join(',');
+
+    const res = await request(app)
+      .get(`/v1/users/presence?userIds=${ids}`)
+      .set(chatHeaders(t.apiKey, alice));
+
+    expect(res.status).toBe(400);
+  });
+});
+
+// ── User status ───────────────────────────────────────────────────────────────
+
+describe('PUT /v1/users/me/status', () => {
+  it('sets status and returns it', async () => {
+    const t     = await createTenant('Status App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    const res = await request(app)
+      .put('/v1/users/me/status')
+      .set(chatHeaders(t.apiKey, alice))
+      .send({ status: 'busy' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('busy');
+  });
+
+  it('persists status — reflected in subsequent presence query', async () => {
+    const t     = await createTenant('Status App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+    const bob   = signToken('bob', 'Bob', t.apiSecret);
+
+    await request(app)
+      .put('/v1/users/me/status')
+      .set(chatHeaders(t.apiKey, alice))
+      .send({ status: 'away' });
+
+    const res = await request(app)
+      .get('/v1/users/presence?userIds=alice')
+      .set(chatHeaders(t.apiKey, bob));
+
+    expect(res.status).toBe(200);
+    expect(res.body.statusMap.alice).toBe('away');
+  });
+
+  it('rejects an invalid status value', async () => {
+    const t     = await createTenant('Status App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    const res = await request(app)
+      .put('/v1/users/me/status')
+      .set(chatHeaders(t.apiKey, alice))
+      .send({ status: 'invisible' });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects missing status field', async () => {
+    const t     = await createTenant('Status App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    const res = await request(app)
+      .put('/v1/users/me/status')
+      .set(chatHeaders(t.apiKey, alice))
+      .send({});
+
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('GET /v1/conversations — statusMap', () => {
+  it('includes statusMap with default online for all participants', async () => {
+    const t     = await createTenant('Status Conv App');
+    const alice = signToken('alice', 'Alice', t.apiSecret);
+
+    await request(app).post('/v1/conversations').set(chatHeaders(t.apiKey, alice)).send({ recipientId: 'bob' });
+
+    const res = await request(app).get('/v1/conversations').set(chatHeaders(t.apiKey, alice));
+
+    expect(res.status).toBe(200);
+    expect(res.body.statusMap).toBeDefined();
+    expect(res.body.statusMap['bob']).toBe('online');
   });
 });

@@ -1,14 +1,26 @@
 const redis = require('../redis');
 
 // ─── Key convention ───────────────────────────────────────────────────────────
-// relay:presence:{tenantId}:{userId}  →  Redis Set of socketIds
-// tenantId is a Relay-generated hex string (no colons); parsing is unambiguous.
+// relay:presence:{tenantId}:{userId}  →  Redis Sorted Set
+//   member: socketId
+//   score:  Unix timestamp (seconds) at which this entry expires
+//
+// Using a sorted set instead of a plain Set lets us detect stale entries left
+// behind by a process crash. A socket is considered alive if its score >= now.
+// Entries with scores in the past are ghosts from crashed processes and are
+// pruned opportunistically on add/remove.
+
+const PRESENCE_TTL_S = 75; // 2.5 × the 30 s heartbeat interval in socket/index.js
 
 function presenceKey(tenantId, userId) {
   return `relay:presence:${tenantId}:${userId}`;
 }
 
+function nowS()     { return Math.floor(Date.now() / 1000); }
+function expiryS()  { return nowS() + PRESENCE_TTL_S; }
+
 // ─── In-memory fallback ───────────────────────────────────────────────────────
+// Process crashes reset memory, so stale-socket cleanup is not needed here.
 // Structure: Map<"tenantId:userId", Set<socketId>>
 const mem = new Map();
 
@@ -39,25 +51,41 @@ function memGetPresenceMap(tenantId, userIds) {
   return map;
 }
 
-// ─── Redis implementation ─────────────────────────────────────────────────────
+// ─── Redis sorted-set implementation ─────────────────────────────────────────
 
 async function redisAdd(tenantId, userId, socketId) {
-  await redis.getPub().sadd(presenceKey(tenantId, userId), socketId);
+  const key = presenceKey(tenantId, userId);
+  const now = nowS();
+  const pipeline = redis.getPub().pipeline();
+  pipeline.zremrangebyscore(key, '-inf', now - 1); // prune crashed-process ghosts
+  pipeline.zadd(key, expiryS(), socketId);
+  await pipeline.exec();
 }
 
 async function redisRemove(tenantId, userId, socketId) {
-  await redis.getPub().srem(presenceKey(tenantId, userId), socketId);
+  const key = presenceKey(tenantId, userId);
+  const now = nowS();
+  const pipeline = redis.getPub().pipeline();
+  pipeline.zrem(key, socketId);
+  pipeline.zremrangebyscore(key, '-inf', now - 1); // prune any other ghosts while we're here
+  await pipeline.exec();
+}
+
+// Refresh the expiry score for an existing socket — called on heartbeat.
+async function redisRefresh(tenantId, userId, socketId) {
+  await redis.getPub().zadd(presenceKey(tenantId, userId), expiryS(), socketId);
 }
 
 async function redisIsOnline(tenantId, userId) {
-  const count = await redis.getPub().scard(presenceKey(tenantId, userId));
+  const count = await redis.getPub().zcount(presenceKey(tenantId, userId), nowS(), '+inf');
   return count > 0;
 }
 
 async function redisGetPresenceMap(tenantId, userIds) {
   if (userIds.length === 0) return {};
+  const now = nowS();
   const pipeline = redis.getPub().pipeline();
-  userIds.forEach((uid) => pipeline.scard(presenceKey(tenantId, uid)));
+  userIds.forEach((uid) => pipeline.zcount(presenceKey(tenantId, uid), now, '+inf'));
   const results = await pipeline.exec();
   const map = {};
   userIds.forEach((uid, i) => { map[uid] = (results[i][1] || 0) > 0; });
@@ -76,6 +104,11 @@ async function removeSocket(tenantId, userId, socketId) {
   memRemove(tenantId, userId, socketId);
 }
 
+// Refresh the TTL for a socket — no-op in memory since crashes clear it anyway.
+async function refreshSocket(tenantId, userId, socketId) {
+  if (redis.isEnabled()) return redisRefresh(tenantId, userId, socketId);
+}
+
 async function isOnline(tenantId, userId) {
   if (redis.isEnabled()) return redisIsOnline(tenantId, userId);
   return memIsOnline(tenantId, userId);
@@ -87,4 +120,4 @@ async function getPresenceMap(tenantId, userIds) {
   return memGetPresenceMap(tenantId, userIds);
 }
 
-module.exports = { addSocket, removeSocket, isOnline, getPresenceMap };
+module.exports = { addSocket, removeSocket, refreshSocket, isOnline, getPresenceMap };

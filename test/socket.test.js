@@ -359,6 +359,48 @@ describe('typing:start / typing:stop', () => {
 
 // ── disconnect ────────────────────────────────────────────────────────────────
 
+describe('user:presence:changed', () => {
+  it('fires { online: true } on partner\'s personal room when user first connects', async () => {
+    const t    = await createTenant('Presence Changed App');
+    const aTok = signToken('alice', 'Alice', t.apiSecret);
+    const bTok = signToken('bob',   'Bob',   t.apiSecret);
+
+    await Conversation.create({ tenantId: t.apiKey, type: 'dm', participants: ['alice', 'bob'] });
+
+    // Bob connects first so he can receive the event
+    const bob = await connect(t.apiKey, bTok);
+    const presenceP = once(bob, 'user:presence:changed');
+
+    const alice = await connect(t.apiKey, aTok);
+    const evt = await presenceP;
+
+    expect(evt.userId).toBe('alice');
+    expect(evt.online).toBe(true);
+    disconnectAll(alice, bob);
+  });
+
+  it('fires { online: false } on partner\'s personal room when user fully disconnects', async () => {
+    const t    = await createTenant('Presence Changed App 2');
+    const aTok = signToken('alice', 'Alice', t.apiSecret);
+    const bTok = signToken('bob',   'Bob',   t.apiSecret);
+
+    await Conversation.create({ tenantId: t.apiKey, type: 'dm', participants: ['alice', 'bob'] });
+
+    const alice = await connect(t.apiKey, aTok);
+    const bob   = await connect(t.apiKey, bTok);
+    // Wait for alice's connect event to reach bob before disconnecting
+    await new Promise((r) => setTimeout(r, 80));
+
+    const presenceP = once(bob, 'user:presence:changed');
+    alice.disconnect();
+    const evt = await presenceP;
+
+    expect(evt.userId).toBe('alice');
+    expect(evt.online).toBe(false);
+    disconnectAll(bob);
+  });
+});
+
 describe('disconnect', () => {
   it('broadcasts presence:update { online: false } when last socket disconnects', async () => {
     const t     = await createTenant('Presence App');
@@ -417,5 +459,34 @@ describe('messages:catchup', () => {
     expect(messages.length).toBe(2);
     expect(messages.map((m) => m.text)).toEqual(expect.arrayContaining(['missed1', 'missed2']));
     disconnectAll(sock2);
+  });
+});
+
+// ── user:status:changed ───────────────────────────────────────────────────────
+
+describe('user:status:changed', () => {
+  it('fires on partner\'s personal room when user sets status via REST', async () => {
+    const request = require('supertest');
+    const { app }  = require('../src/server');
+    const { chatHeaders } = require('./helpers');
+
+    const t    = await createTenant('Status Changed App');
+    const aTok = signToken('alice', 'Alice', t.apiSecret);
+    const bTok = signToken('bob',   'Bob',   t.apiSecret);
+
+    await Conversation.create({ tenantId: t.apiKey, type: 'dm', participants: ['alice', 'bob'] });
+
+    const bob       = await connect(t.apiKey, bTok);
+    const statusP   = once(bob, 'user:status:changed');
+
+    await request(app)
+      .put('/v1/users/me/status')
+      .set(chatHeaders(t.apiKey, aTok))
+      .send({ status: 'busy' });
+
+    const evt = await statusP;
+    expect(evt.userId).toBe('alice');
+    expect(evt.status).toBe('busy');
+    disconnectAll(bob);
   });
 });

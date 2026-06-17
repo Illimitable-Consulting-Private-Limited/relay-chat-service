@@ -110,8 +110,10 @@ export interface PresenceSnapshotEvent { presenceMap: Record<string, boolean>; }
 export interface MentionReceivedEvent  { conversationId: string; messageId: string; fromUserId: string; }
 export interface ConnectionChangedEvent { online: boolean; }
 export interface SocketErrorEvent      { event: string; code: string; message: string; }
-export interface MemberEvent           { userIds: string[]; members: string[]; }
-export interface UnreadUpdateEvent     { conversationId: string; count: number; }
+export interface MemberEvent                { userIds: string[]; members: string[]; }
+export interface UnreadUpdateEvent          { conversationId: string; count: number; }
+export interface UserPresenceChangedEvent   { userId: string; online: boolean; }
+export interface UserStatusChangedEvent     { userId: string; status: 'online' | 'busy' | 'away'; }
 
 // ─── Channel event maps ───────────────────────────────────────────────────────
 
@@ -137,8 +139,10 @@ export interface GroupChannelEventMap extends ChannelEventMap {
 }
 
 export interface ClientEventMap {
-  'unread.update':   UnreadUpdateEvent;
-  'mention.received': MentionReceivedEvent;
+  'unread.update':         UnreadUpdateEvent;
+  'mention.received':      MentionReceivedEvent;
+  'user.presence.changed': UserPresenceChangedEvent;
+  'user.status.changed':   UserStatusChangedEvent;
 }
 
 // ─── Method argument types ────────────────────────────────────────────────────
@@ -194,6 +198,13 @@ export interface GetConversationsOptions {
 export interface ConversationsResult {
   conversations: Conversation[];
   nextCursor:    string | null;
+  presenceMap:   Record<string, boolean>;
+  statusMap:     Record<string, 'online' | 'busy' | 'away'>;
+}
+
+export interface GetPresenceResult {
+  presenceMap: Record<string, boolean>;
+  statusMap:   Record<string, 'online' | 'busy' | 'away'>;
 }
 
 // ─── RelayChannel ─────────────────────────────────────────────────────────────
@@ -286,8 +297,10 @@ export declare class RelayClient {
 
   groupChannel(opts: { name: string; members: string[] }): RelayGroupChannel;
 
-  getConversations(opts?: GetConversationsOptions): Promise<ConversationsResult>;
-  getUnreadCounts():   Promise<UnreadCountsResult>;
+  getConversations(opts?: GetConversationsOptions):              Promise<ConversationsResult>;
+  getUserPresence(userIds: string[]):                            Promise<GetPresenceResult>;
+  setStatus(status: 'online' | 'busy' | 'away'):                Promise<{ status: string }>;
+  getUnreadCounts():                                             Promise<UnreadCountsResult>;
 }
 
 // ─── Default export (CommonJS interop) ───────────────────────────────────────

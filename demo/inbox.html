@@ -75,6 +75,12 @@
     .unread-badge { background: var(--danger); color: white; border-radius: 9999px; font-size: 0.62rem; font-weight: 700; padding: 0.1rem 0.4rem; min-width: 16px; text-align: center; display: none; flex-shrink: 0; }
     .unread-badge.visible { display: inline-flex; align-items: center; justify-content: center; }
 
+    .avatar-wrap { position: relative; flex-shrink: 0; }
+    .presence-dot { position: absolute; bottom: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); background: #475569; }
+    .presence-dot.online  { background: var(--success); }
+    .presence-dot.busy    { background: var(--warn); }
+    .presence-dot.away    { background: #94a3b8; }
+
     .conv-empty { padding: 2rem 1rem; text-align: center; color: var(--muted); font-size: 0.8rem; }
 
     /* ── Message panel ── */
@@ -247,6 +253,8 @@
     let myUserName  = '';
     let convs       = [];          // array of conversation objects from server
     let unreadMap   = {};          // convId → count
+    let presenceMap = {};          // userId → boolean (online)
+    let statusMap   = {};          // userId → 'online'|'busy'|'away'
     let activeConvId = null;
     let nextCursor  = null;        // pagination cursor for active conv
     let joinedConvs = new Set();   // conv IDs whose socket room we've joined
@@ -302,15 +310,14 @@
     // ── Conversation list ─────────────────────────────────────────────────────
     async function loadConversations() {
       try {
-        const res = await client._fetch('/v1/conversations');
-        convs = res.conversations || [];
-
-        // Load unread counts
-        try {
-          const ur = await client.getUnreadCounts();
-          unreadMap = ur.unread || {};
-        } catch (_) {}
-
+        const [res, ur] = await Promise.all([
+          client.getConversations(),
+          client.getUnreadCounts().catch(() => ({})),
+        ]);
+        convs       = res.conversations || [];
+        presenceMap = res.presenceMap   || {};
+        statusMap   = res.statusMap     || {};
+        unreadMap   = ur.unread         || {};
         renderConvList();
       } catch (e) {
         setStatus(`<span class="err">Failed to load conversations: ${esc(e.message)}</span>`);
@@ -326,18 +333,30 @@
     }
 
     function convItemHtml(c) {
-      const cid     = String(c._id);
-      const isGroup = c.type === 'group';
-      const name    = convName(c);
-      const initial = name[0]?.toUpperCase() || '?';
-      const preview = c.lastMessage?.text ? esc(c.lastMessage.text).slice(0, 60) : '<em>No messages yet</em>';
-      const time    = c.lastMessage?.sentAt ? fmtDate(c.lastMessage.sentAt) : '';
-      const count   = unreadMap[cid] || 0;
+      const cid      = String(c._id);
+      const isGroup  = c.type === 'group';
+      const name     = convName(c);
+      const initial  = name[0]?.toUpperCase() || '?';
+      const preview  = c.lastMessage?.text ? esc(c.lastMessage.text).slice(0, 60) : '<em>No messages yet</em>';
+      const time     = c.lastMessage?.sentAt ? fmtDate(c.lastMessage.sentAt) : '';
+      const count    = unreadMap[cid] || 0;
       const isActive = cid === activeConvId;
+
+      // For DMs, show a presence dot on the avatar using presenceMap + statusMap
+      const otherId    = !isGroup ? (c.participants || []).find(p => String(p) !== String(myUserId)) : null;
+      const isOnline   = otherId ? !!presenceMap[otherId] : false;
+      const userStatus = otherId ? (statusMap[otherId] || 'online') : 'online';
+      const dotClass   = isOnline ? userStatus : '';   // 'online'|'busy'|'away' or '' (offline)
+      const dot        = otherId
+        ? `<span class="presence-dot${dotClass ? ` ${dotClass}` : ''}" id="pdot-${esc(cid)}" title="${isOnline ? userStatus : 'offline'}"></span>`
+        : '';
 
       return `
         <div class="conv-item${isActive ? ' active' : ''}" data-conv-id="${esc(cid)}" onclick="openConversation('${esc(cid)}')">
-          <div class="conv-avatar${isGroup ? ' group' : ''}">${esc(initial)}</div>
+          <div class="avatar-wrap">
+            <div class="conv-avatar${isGroup ? ' group' : ''}">${esc(initial)}</div>
+            ${dot}
+          </div>
           <div class="conv-info">
             <div class="conv-name-row">
               <span class="conv-name">${esc(name)}</span>
@@ -552,6 +571,20 @@
       }
     }
 
+    function updatePresenceDot(userId, online, status) {
+      // Find every DM conversation that has this user as the other participant
+      convs.forEach(c => {
+        if (c.type === 'group') return;
+        const other = (c.participants || []).find(p => String(p) !== String(myUserId));
+        if (String(other) !== String(userId)) return;
+        const dot = $(`pdot-${c._id}`);
+        if (!dot) return;
+        const s = online ? (status || statusMap[userId] || 'online') : '';
+        dot.className = `presence-dot${s ? ` ${s}` : ''}`;
+        dot.title     = online ? (s || 'online') : 'offline';
+      });
+    }
+
     function updateConvPreview(convId, text, time) {
       const item = document.querySelector(`.conv-item[data-conv-id="${convId}"] .conv-preview`);
       if (item) {
@@ -616,6 +649,16 @@
       client.on('unread.update', ({ conversationId, count }) => {
         const cid = String(conversationId);
         if (cid !== activeConvId) setUnreadBadge(cid, count);
+      });
+
+      client.on('user.presence.changed', ({ userId, online }) => {
+        presenceMap[userId] = online;
+        updatePresenceDot(userId, online, statusMap[userId]);
+      });
+
+      client.on('user.status.changed', ({ userId, status }) => {
+        statusMap[userId] = status;
+        updatePresenceDot(userId, !!presenceMap[userId], status);
       });
     }
 

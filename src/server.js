@@ -23,6 +23,7 @@ const groupRoutes        = require('./routes/groups');
 const messageEditRoutes  = require('./routes/message-edit');
 const blockRoutes        = require('./routes/blocks');
 const uploadRoutes       = require('./routes/upload');
+const userRoutes         = require('./routes/users');
 const adminAuthRoutes    = require('./routes/adminAuth');
 const adminDashboardRoutes = require('./routes/adminDashboard');
 const { initSocket }     = require('./socket');
@@ -192,6 +193,7 @@ app.use('/v1/groups',        chatApiLimiter, authenticateHttp, enrichReqLog, gro
 app.use('/v1/messages',      chatApiLimiter, authenticateHttp, enrichReqLog, messageEditRoutes);
 app.use('/v1/blocks',        chatApiLimiter, authenticateHttp, enrichReqLog, blockRoutes);
 app.use('/v1/upload',        chatApiLimiter, authenticateHttp, enrichReqLog, uploadRoutes);
+app.use('/v1/users',         chatApiLimiter, authenticateHttp, enrichReqLog, userRoutes);
 
 // ─── 404 ──────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({ error: 'Not found.', code: CODES.NOT_FOUND }));

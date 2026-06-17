@@ -1277,7 +1277,9 @@ URL `:id` parameters are validated as MongoDB ObjectIds before the database is q
 | `POST /v1/tenants` | `name` — string, required, non-blank, max 200 chars |
 | `PATCH /v1/tenants/:id` | `name` — string, non-blank, max 200; `active` — boolean |
 | `POST /v1/conversations` | `recipientId` — string, required, non-blank, max 256 chars |
-| `GET /v1/conversations` | `limit` — integer 1–50 (default 20); `before` — ISO date string cursor |
+| `GET /v1/conversations` | `limit` — integer 1–50 (default 20); `before` — ISO date string cursor. Response includes `presenceMap: { [userId]: boolean }` for all participants in the page |
+| `GET /v1/users/presence` | `userIds` — comma-separated user IDs (required, max 100). Returns `{ presenceMap: { [userId]: boolean }, statusMap: { [userId]: 'online'\|'busy'\|'away' } }` |
+| `PUT /v1/users/me/status` | `status` — required, one of `online`, `busy`, `away`. Persists across reconnects; broadcasts `user:status:changed` to conversation partners. Returns `{ status }` |
 | `GET /v1/conversations/:id/messages` | `limit` — integer 1–100; `before` — ISO date string |
 | `POST /v1/groups` | `name` — string, required, non-blank, max 200; `memberIds` — string array, 1–100 items, each max 256 chars |
 | `PATCH /v1/groups/:id/members` | `add` / `remove` — string arrays, max 100 items each |

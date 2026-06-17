@@ -22,6 +22,10 @@ const { fetchLinkPreviews } = require('../utils/linkPreview');
 
 const CATCHUP_LIMIT = 50;
 
+// Heartbeat interval must be less than PRESENCE_TTL_S in store/presence.js (75 s).
+// Every 30 s we refresh the sorted-set score so a live socket never expires.
+const HEARTBEAT_INTERVAL_MS = 30_000;
+
 const ID_SCHEMA  = { conversationId: { type: 'string', required: true, notBlank: true, maxLength: 24 } };
 const MSG_SCHEMA = {
   conversationId: { type: 'string', required: true, notBlank: true, maxLength: 24 },
@@ -103,6 +107,8 @@ async function initSocket(io) {
     // tenantId, userId, and socketId without any extra ceremony in the handlers.
     const log = logger.child({ tenantId, userId, socketId: socket.id });
 
+    // Check before adding so we know if this is the first socket for this user.
+    const wasOnline = await presence.isOnline(tenantId, userId);
     incrementConnections(tenantId);
     await presence.addSocket(tenantId, userId, socket.id);
 
@@ -113,9 +119,26 @@ async function initSocket(io) {
     // Tenant room — used by DELETE /v1/tenants/:id to disconnect all sockets gracefully.
     await socket.join(`${tenantId}::tenant`);
 
+    // Notify all conversation partners the moment this user first comes online.
+    if (!wasOnline) {
+      Conversation.find({ tenantId, participants: userId }, 'participants').lean()
+        .then((convs) => {
+          const partners = [...new Set(convs.flatMap((c) => c.participants).filter((p) => p !== userId))];
+          partners.forEach((pid) => {
+            io.to(`${tenantId}::user::${pid}`).emit('user:presence:changed', { userId, online: true });
+          });
+        })
+        .catch((e) => log.warn({ err: e }, 'user:presence:changed (online) notify failed'));
+    }
+
     // Track MAU — upserts lastSeen; one document per (tenantId, userId) pair.
     UserActivity.trackConnection(tenantId, userId)
       .catch((e) => log.warn({ err: e }, 'MAU track failed'));
+
+    const heartbeat = setInterval(() => {
+      presence.refreshSocket(tenantId, userId, socket.id)
+        .catch((e) => log.warn({ err: e }, 'Presence heartbeat refresh failed'));
+    }, HEARTBEAT_INTERVAL_MS);
 
     const typingConversations = new Set();
     // Track rooms joined by this socket so disconnect can broadcast even after
@@ -445,6 +468,7 @@ async function initSocket(io) {
 
     // ── disconnect ─────────────────────────────────────────────────────────
     socket.on('disconnect', async () => {
+      clearInterval(heartbeat);
       try {
         decrementConnections(tenantId);
         await presence.removeSocket(tenantId, userId, socket.id);
@@ -464,6 +488,16 @@ async function initSocket(io) {
           joinedRooms.forEach((room) => {
             io.to(room).emit('presence:update', { userId, online: false });
           });
+
+          // Notify all conversation partners the moment this user fully goes offline.
+          Conversation.find({ tenantId, participants: userId }, 'participants').lean()
+            .then((convs) => {
+              const partners = [...new Set(convs.flatMap((c) => c.participants).filter((p) => p !== userId))];
+              partners.forEach((pid) => {
+                io.to(`${tenantId}::user::${pid}`).emit('user:presence:changed', { userId, online: false });
+              });
+            })
+            .catch((e) => log.warn({ err: e }, 'user:presence:changed (offline) notify failed'));
         }
       } catch (err) {
         log.error({ err }, 'Disconnect cleanup error');

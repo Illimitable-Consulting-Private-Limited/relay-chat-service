@@ -405,6 +405,40 @@ feature) so mentions always surface.
 
 ---
 
+### `user:presence:changed`
+
+A conversation partner came online or went fully offline. Sent to every user who shares at least one conversation with the affected user.
+
+**Sent to:** each partner's personal room (`{tenantId}::user::{partnerId}`).
+
+Only fires on the *first* socket connect (user was offline → now online) and on the *last* socket disconnect (all devices offline). A user on two tabs closing one tab does not trigger this event.
+
+```json
+{
+  "userId": "user-456",
+  "online": true
+}
+```
+
+---
+
+### `user:status:changed`
+
+A conversation partner manually changed their status.
+
+**Sent to:** each partner's personal room (`{tenantId}::user::{partnerId}`).
+
+```json
+{
+  "userId": "user-456",
+  "status": "busy"
+}
+```
+
+Valid status values: `online`, `busy`, `away`. Status persists across reconnects until explicitly changed. Default is `online`.
+
+---
+
 ### `error`
 
 A server-side error occurred while handling a socket event you emitted.
@@ -459,6 +493,15 @@ cleaner payloads. Register handlers with `channel.on(event, handler)`.
 | `member.added` | `group:member:updated` (added.length > 0) | `{ userIds, members }` |
 | `member.removed` | `group:member:updated` (removed.length > 0) | `{ userIds, members }` |
 
+**Client-level events** (register with `client.on(event, handler)`):
+
+| Client event | Source socket event | Payload |
+|---|---|---|
+| `unread.update` | `unread:update` | `{ conversationId, count }` |
+| `mention.received` | `mention:received` | `{ conversationId, messageId, fromUserId }` |
+| `user.presence.changed` | `user:presence:changed` | `{ userId, online }` |
+| `user.status.changed` | `user:status:changed` | `{ userId, status }` |
+
 > `connection.changed` fires only on **unexpected** drops — not when
 > `client.disconnectUser()` is called intentionally.
 
@@ -471,7 +514,7 @@ The server uses three types of Socket.io rooms:
 | Room name | Who is in it | Used for |
 |-----------|-------------|----------|
 | `{tenantId}::conv::{conversationId}` | All participants of a conversation | `message:new`, `message:updated`, `message:deleted`, `message:read`, `message:reaction`, `typing:update`, `presence:snapshot` |
-| `{tenantId}::user::{userId}` | All sockets for a user | `unread:update`, `mention:received` |
+| `{tenantId}::user::{userId}` | All sockets for a user | `unread:update`, `mention:received`, `user:presence:changed`, `user:status:changed` |
 | `{tenantId}::tenant` | All sockets for the tenant | Presence broadcasts, admin disconnect |
 
 You do not need to join these rooms manually — the SDK handles it.

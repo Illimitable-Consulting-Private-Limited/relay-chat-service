@@ -505,7 +505,48 @@ const { conversations } = await client.getConversations({ limit: 10 });
 | `limit` | number | 20 | Conversations per page (max 50) |
 | `before` | string | — | `nextCursor` from the previous call |
 
-Returns `{ conversations: Conversation[], nextCursor: string \| null }`. `nextCursor` is `null` when the end of the list is reached.
+Returns `{ conversations: Conversation[], nextCursor: string \| null, presenceMap: { [userId]: boolean } }`. `nextCursor` is `null` when the end of the list is reached. `presenceMap` covers every participant in the returned page (excluding the current user) so you can render online indicators immediately without a second request.
+
+### `client.setStatus(status)`
+
+Set the current user's manual status. Persists across reconnects. Broadcasts `user.status.changed` to all conversation partners immediately.
+
+```js
+await client.setStatus('busy');  // 'online' | 'busy' | 'away'
+
+// Listen for partner status changes
+client.on('user.status.changed', ({ userId, status }) => {
+  updateStatusIndicator(userId, status);
+});
+```
+
+| Status | Meaning |
+|--------|---------|
+| `online` | Available (default) |
+| `busy` | Connected but busy |
+| `away` | Connected but away |
+
+Returns `{ status }`.
+
+### `client.getUserPresence(userIds)`
+
+Returns the current online/offline state for a list of user IDs. Use this to populate indicators on load; keep them live with `user.presence.changed` events.
+
+```js
+const { presenceMap } = await client.getUserPresence(['bob', 'carol', 'dave']);
+// presenceMap === { bob: true, carol: false, dave: false }
+
+// Live updates — no polling needed
+client.on('user.presence.changed', ({ userId, online }) => {
+  updateOnlineIndicator(userId, online);
+});
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `userIds` | `string[]` | Up to 100 user IDs |
+
+Returns `{ presenceMap: { [userId]: boolean } }`.
 
 ### `client.getUnreadCounts()`
 
@@ -518,7 +559,9 @@ Listen to client-level events (not scoped to a channel).
 | Event | Payload | When |
 |-------|---------|------|
 | `unread.update` | `{ conversationId, count }` | Unread count changed for any conversation |
-| `mention.received` | `{ message, conversationId }` | Current user was @mentioned in a message |
+| `mention.received` | `{ conversationId, messageId, fromUserId }` | Current user was @mentioned in a message |
+| `user.presence.changed` | `{ userId, online }` | A conversation partner came online or went offline |
+| `user.status.changed` | `{ userId, status }` | A conversation partner changed their manual status |
 
 ### `channel.watch()`
 

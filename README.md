@@ -20,7 +20,7 @@ Your App Backend ──signs JWT──▶  Relay  ◀──Socket.IO/REST── 
 
 - **1-on-1 DMs and group chat** — create, open, and manage conversations via REST or SDK
 - **Real-time messaging** — Socket.IO with missed-message replay on reconnect
-- **Typing indicators and presence** — live online/offline state across all participants
+- **Typing indicators and presence** — live online/offline state across all participants; manual status (`online`, `busy`, `away`) with real-time broadcast
 - **Read receipts** — per-message read watermarks with delivery acknowledgement
 - **Emoji reactions** — add and remove reactions; full reaction counts broadcast to the room
 - **Edit and delete** — message edit history preserved; hard deletes broadcast immediately
@@ -206,7 +206,7 @@ The binary embeds the admin UI, OpenAPI spec, and SDK. No source files need to b
 npm test   # requires a local MongoDB instance; uses relay_test database
 ```
 
-212 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, file uploads, Socket.IO events, webhooks, operator dashboard, and CORS management.
+224 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, file uploads, Socket.IO events, webhooks, operator dashboard, presence, user status, and CORS management.
 
 ---
 

@@ -184,10 +184,32 @@ Leave the real-time room. Call when navigating away from the conversation.
 
 ### `client.getConversations()`
 
-Returns all conversations (DMs and groups) the current user participates in.
+Returns all conversations (DMs and groups) the current user participates in, along with presence and status for every participant in the page — no second request needed.
 
 ```js
-const { conversations } = await client.getConversations();
+const { conversations, nextCursor, presenceMap, statusMap } = await client.getConversations();
+// presenceMap: { 'bob': true, 'carol': false }
+// statusMap:   { 'bob': 'busy', 'carol': 'online' }
+```
+
+Supports cursor-based pagination: pass `{ limit, before: nextCursor }` to load the next page.
+
+### `client.getUserPresence(userIds)`
+
+Fetch online/offline state and manual status for a list of user IDs on demand.
+
+```js
+const { presenceMap, statusMap } = await client.getUserPresence(['bob', 'carol', 'dave']);
+// presenceMap: { bob: true, carol: false, dave: true }
+// statusMap:   { bob: 'busy', carol: 'online', dave: 'away' }
+```
+
+### `client.setStatus(status)`
+
+Set the current user's manual status. Persists across reconnects. Immediately broadcasts `user.status.changed` to all conversation partners.
+
+```js
+await client.setStatus('busy');  // 'online' | 'busy' | 'away'
 ```
 
 ### `client.getUnreadCounts()`
@@ -209,6 +231,12 @@ client.on('unread.update', ({ conversationId, count }) => updateBadge(conversati
 
 // @mention notifications
 client.on('mention.received', ({ conversationId, messageId, fromUserId }) => notify());
+
+// Live presence — fires when a conversation partner first comes online or fully goes offline
+client.on('user.presence.changed', ({ userId, online }) => updateOnlineDot(userId, online));
+
+// Live status — fires when a partner calls setStatus()
+client.on('user.status.changed', ({ userId, status }) => updateStatusBadge(userId, status));
 ```
 
 ---
