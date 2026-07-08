@@ -37,4 +37,13 @@ WebhookDeliverySchema.index({ status: 1, nextAttemptAt: 1 });
 // Admin/tenant query: see failed deliveries for a tenant
 WebhookDeliverySchema.index({ tenantId: 1, status: 1, createdAt: -1 });
 
+// TTL: expire delivery rows 30 days after creation so the queue collection
+// doesn't grow unbounded (delivered/failed rows are otherwise never removed,
+// bloating MongoDB's working set over time). Configurable via env.
+const WEBHOOK_RETENTION_DAYS = parseInt(process.env.WEBHOOK_RETENTION_DAYS, 10) || 30;
+WebhookDeliverySchema.index(
+  { createdAt: 1 },
+  { expireAfterSeconds: WEBHOOK_RETENTION_DAYS * 24 * 60 * 60 }
+);
+
 module.exports = mongoose.model('WebhookDelivery', WebhookDeliverySchema);

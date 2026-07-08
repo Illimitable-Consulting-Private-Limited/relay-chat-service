@@ -189,6 +189,20 @@ Uploaded files are stored in the `uploads` named volume and persist across resta
 
 ---
 
+## Running with PM2
+
+For a long-lived process-managed deployment, a [`ecosystem.config.js`](ecosystem.config.js) is included:
+
+```bash
+pm2 start ecosystem.config.js
+```
+
+It sets `max_memory_restart` (default `800M`) as a safety net: a long-running Node process can hold onto RSS the runtime never returns to the OS (glibc malloc-arena fragmentation; JavaScriptCore's lazy reclaim under the Bun binary). The config also sets `MALLOC_ARENA_MAX=2` to curb fragmentation on Node. Tune the threshold to your host, and set `REDIS_URL` before scaling to `cluster` mode (Relay is only multi-process safe with the Socket.IO Redis adapter).
+
+Delivered/failed webhook rows are pruned automatically after 30 days via a MongoDB TTL index; override with `WEBHOOK_RETENTION_DAYS`.
+
+---
+
 ## Running as a binary (Bun)
 
 ```bash
@@ -206,7 +220,9 @@ The binary embeds the admin UI, OpenAPI spec, and SDK. No source files need to b
 npm test   # requires a local MongoDB instance; uses relay_test database
 ```
 
-224 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, file uploads, Socket.IO events, webhooks, operator dashboard, presence, user status, and CORS management.
+227 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, SSRF-guarded link previews, file uploads, Socket.IO events, webhooks, operator dashboard, presence, user status, and CORS management.
+
+> Run tests serially (`jest --runInBand`, which `npm test` uses) — the suite shares a single `relay_test` database, so parallel workers will contaminate each other's data.
 
 ---
 

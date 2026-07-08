@@ -5,7 +5,7 @@ const { app }      = require('../src/server');
 const Conversation = require('../src/models/Conversation');
 const Message      = require('../src/models/Message');
 const Block        = require('../src/models/Block');
-const { extractUrls, fetchPreview, fetchLinkPreviews } = require('../src/utils/linkPreview');
+const { extractUrls, fetchPreview, fetchLinkPreviews, isUrlSafe } = require('../src/utils/linkPreview');
 const {
   connectDb, disconnectDb, clearDb,
   createTenant, signToken, chatHeaders,
@@ -436,6 +436,10 @@ describe('fetchPreview', () => {
     });
   }
 
+  // A literal public IP skips DNS resolution in the SSRF guard, keeping these
+  // fetch-mocked unit tests hermetic (no real network lookup).
+  const PUBLIC_URL = 'https://1.1.1.1';
+
   it('extracts og:title, og:description, og:image', async () => {
     mockFetch(`<html><head>
       <meta property="og:title" content="My Page Title">
@@ -443,9 +447,9 @@ describe('fetchPreview', () => {
       <meta property="og:image" content="https://example.com/img.png">
     </head></html>`);
 
-    const preview = await fetchPreview('https://example.com');
+    const preview = await fetchPreview(PUBLIC_URL);
     expect(preview).toMatchObject({
-      url:         'https://example.com',
+      url:         PUBLIC_URL,
       title:       'My Page Title',
       description: 'A description here',
       imageUrl:    'https://example.com/img.png',
@@ -453,26 +457,62 @@ describe('fetchPreview', () => {
   });
 
   it('returns null when response is not ok', async () => {
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, headers: { get: () => 'text/html' } });
-    expect(await fetchPreview('https://example.com')).toBeNull();
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, headers: { get: () => 'text/html' } });
+    expect(await fetchPreview(PUBLIC_URL)).toBeNull();
   });
 
   it('returns null when content-type is not text/html', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
+      status: 200,
       headers: { get: () => 'application/json' },
     });
-    expect(await fetchPreview('https://example.com')).toBeNull();
+    expect(await fetchPreview(PUBLIC_URL)).toBeNull();
   });
 
   it('returns null when no OG tags are present', async () => {
     mockFetch('<html><head><title>No OG tags</title></head></html>');
-    expect(await fetchPreview('https://example.com')).toBeNull();
+    expect(await fetchPreview(PUBLIC_URL)).toBeNull();
   });
 
   it('returns null on fetch error', async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('network failure'));
-    expect(await fetchPreview('https://example.com')).toBeNull();
+    expect(await fetchPreview(PUBLIC_URL)).toBeNull();
+  });
+
+  // ── SSRF protection ──────────────────────────────────────────────────────
+  // The guard runs before fetch(), so a private/loopback/metadata target must
+  // return null without fetch ever being called.
+  it('blocks loopback, private, link-local and reserved targets without fetching', async () => {
+    const spy = jest.fn();
+    global.fetch = spy;
+    const blocked = [
+      'http://127.0.0.1/',
+      'http://10.0.0.5/',
+      'http://192.168.1.1/admin',
+      'http://172.16.0.1/',
+      'http://169.254.169.254/latest/meta-data/', // cloud metadata
+      'http://[::1]/',
+    ];
+    for (const url of blocked) {
+      expect(await fetchPreview(url)).toBeNull();
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('blocks non-http(s) protocols and non-standard ports', async () => {
+    const spy = jest.fn();
+    global.fetch = spy;
+    expect(await fetchPreview('ftp://1.1.1.1/')).toBeNull();
+    expect(await fetchPreview('http://1.1.1.1:8080/')).toBeNull();
+    expect(await fetchPreview('http://1.1.1.1:22/')).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('isUrlSafe allows public hosts and rejects private ones', async () => {
+    expect(await isUrlSafe('https://1.1.1.1')).toBe(true);
+    expect(await isUrlSafe('http://127.0.0.1')).toBe(false);
+    expect(await isUrlSafe('http://169.254.169.254')).toBe(false);
   });
 });
 

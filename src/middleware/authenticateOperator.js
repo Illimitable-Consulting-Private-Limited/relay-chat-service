@@ -8,7 +8,7 @@ module.exports = function authenticateOperator(req, res, next) {
     return res.status(401).json({ error: 'Authentication required.', code: 'UNAUTHORIZED' });
   }
   try {
-    req.operator = jwt.verify(auth.slice(7), config.operatorJwtSecret);
+    req.operator = jwt.verify(auth.slice(7), config.operatorJwtSecret, { algorithms: ['HS256'] });
     next();
   } catch (e) {
     const expired = e.name === 'TokenExpiredError';

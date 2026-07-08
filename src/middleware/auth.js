@@ -41,7 +41,8 @@ async function authenticateHttp(req, res, next) {
   }
 
   try {
-    const payload  = jwt.verify(token, tenant.apiSecret);
+    // Pin HS256 so a token can't dictate the verification algorithm.
+    const payload  = jwt.verify(token, tenant.apiSecret, { algorithms: ['HS256'] });
     req.tenant = tenant;
     req.user   = payload;
     next();
@@ -108,7 +109,8 @@ async function authenticateSocket(socket, next) {
   if (!tenant) return next(new Error(CODES.INVALID_API_KEY));
 
   try {
-    const payload  = jwt.verify(token, tenant.apiSecret);
+    // Pin HS256 so a token can't dictate the verification algorithm.
+    const payload  = jwt.verify(token, tenant.apiSecret, { algorithms: ['HS256'] });
     socket.tenant  = tenant;
     socket.user    = payload;
     next();
