@@ -346,17 +346,14 @@ async function initSocket(io) {
         message: message.toObject(),
       });
 
-      // Notify each recipient's personal room with their current unread count
+      // Bump each recipient's cached unread count in a single bulk write, then
+      // push the new value to their devices. O(1) writes regardless of group
+      // size — replaces the previous one-countDocuments-per-recipient fan-out.
       const recipients = conversation.participants.filter((p) => p !== userId);
+      await UserConversationState.incrementUnread(tenantId, recipients, conversationId, new Date());
+      const unreadCounts = await UserConversationState.getUnreadCounts(tenantId, recipients, conversationId);
       for (const pid of recipients) {
-        const count = await Message.countDocuments({
-          tenantId,
-          conversationId,
-          senderId:        { $ne: pid },
-          'readBy.userId': { $ne: pid },
-          deleted:         false,
-        });
-        io.to(`${tenantId}::user::${pid}`).emit('unread:update', { conversationId, count });
+        io.to(`${tenantId}::user::${pid}`).emit('unread:update', { conversationId, count: unreadCounts[pid] ?? 0 });
       }
 
       // Emit mention:received to each mentioned user's personal room and track count
@@ -417,8 +414,19 @@ async function initSocket(io) {
         readAt:     new Date().toISOString(),
       });
 
-      // All unread messages in this conversation were just marked read
-      io.to(`${tenantId}::user::${userId}`).emit('unread:update', { conversationId, count: 0 });
+      // Reconcile the cached unread count to ground truth. This is the anchor
+      // that heals any drift in the incrementally-maintained counter: it's
+      // normally 0, but recomputing covers the race where a new message lands
+      // between markConversationRead and here.
+      const remaining = await Message.countDocuments({
+        tenantId,
+        conversationId,
+        senderId:        { $ne: userId },
+        'readBy.userId': { $ne: userId },
+        deleted:         false,
+      });
+      await UserConversationState.setUnread(tenantId, userId, conversationId, remaining);
+      io.to(`${tenantId}::user::${userId}`).emit('unread:update', { conversationId, count: remaining });
     }));
 
     // ── message:ack ────────────────────────────────────────────────────────

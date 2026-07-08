@@ -1,6 +1,7 @@
 const express      = require('express');
 const Message      = require('../models/Message');
 const Conversation = require('../models/Conversation');
+const UserConversationState = require('../models/UserConversationState');
 const { getIO, roomName } = require('../socket');
 const { sanitizeText, validate, validateObjectId } = require('../middleware/validate');
 const presence   = require('../store/presence');
@@ -90,6 +91,10 @@ router.delete('/:id', validateObjectId(), async (req, res) => {
     }
 
     const conversationId = message.conversationId;
+    // Snapshot who had NOT yet read this message before we delete it — those are
+    // the users whose cached unread count must drop by one.
+    const readerIds = new Set((message.readBy || []).map((r) => r.userId));
+
     await Message.deleteOne({ _id: message._id });
 
     // Keep conversation.lastMessage consistent
@@ -108,6 +113,19 @@ router.delete('/:id', validateObjectId(), async (req, res) => {
         conversationId: String(conversationId),
         messageId:      String(message._id),
       });
+
+      // Deleting an unread message lowers recipients' unread counts. Only the
+      // sender can delete, so every other participant who hadn't read it was
+      // carrying it as unread.
+      const conv = await Conversation.findById(conversationId).select('participants').lean();
+      const affected = (conv?.participants || []).filter((p) => p !== userId && !readerIds.has(p));
+      if (affected.length) {
+        await UserConversationState.decrementUnread(tenantId, affected, conversationId);
+        const unreadCounts = await UserConversationState.getUnreadCounts(tenantId, affected, conversationId);
+        for (const pid of affected) {
+          io.to(`${tenantId}::user::${pid}`).emit('unread:update', { conversationId: String(conversationId), count: unreadCounts[pid] ?? 0 });
+        }
+      }
     }
 
     res.json({ deleted: true, messageId: String(message._id) });
@@ -268,15 +286,11 @@ router.post('/:id/forward', validateObjectId(), validate({
       });
 
       const recipients = targetConv.participants.filter((p) => p !== userId);
+      const convId     = String(targetConv._id);
+      await UserConversationState.incrementUnread(tenantId, recipients, targetConv._id, new Date());
+      const unreadCounts = await UserConversationState.getUnreadCounts(tenantId, recipients, targetConv._id);
       for (const pid of recipients) {
-        const count = await Message.countDocuments({
-          tenantId,
-          conversationId:  targetConv._id,
-          senderId:        { $ne: pid },
-          'readBy.userId': { $ne: pid },
-          deleted:         false,
-        });
-        io.to(`${tenantId}::user::${pid}`).emit('unread:update', { conversationId: String(targetConv._id), count });
+        io.to(`${tenantId}::user::${pid}`).emit('unread:update', { conversationId: convId, count: unreadCounts[pid] ?? 0 });
       }
     }
 

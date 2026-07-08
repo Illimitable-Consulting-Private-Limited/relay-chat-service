@@ -220,7 +220,7 @@ The binary embeds the admin UI, OpenAPI spec, and SDK. No source files need to b
 npm test   # requires a local MongoDB instance; uses relay_test database
 ```
 
-227 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, SSRF-guarded link previews, file uploads, Socket.IO events, webhooks, operator dashboard, presence, user status, and CORS management.
+231 integration tests covering the full API surface: conversations, groups, messaging, reactions, edits, deletes, replies, mentions, forwarding, blocking, SSRF-guarded link previews, file uploads, Socket.IO events, incremental unread counts, webhooks, operator dashboard, presence, user status, and CORS management.
 
 > Run tests serially (`jest --runInBand`, which `npm test` uses) — the suite shares a single `relay_test` database, so parallel workers will contaminate each other's data.
 

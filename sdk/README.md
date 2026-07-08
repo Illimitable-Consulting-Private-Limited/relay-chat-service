@@ -226,7 +226,8 @@ const { unread, total, mentions, totalMentions } = await client.getUnreadCounts(
 Listen to user-scoped events not tied to a specific channel.
 
 ```js
-// Unread badge updates across all conversations
+// Unread badge updates across all conversations (fires on new messages,
+// forwards, mark-read, and when an unread message is deleted)
 client.on('unread.update', ({ conversationId, count }) => updateBadge(conversationId, count));
 
 // @mention notifications

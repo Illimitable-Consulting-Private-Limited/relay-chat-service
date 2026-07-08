@@ -1,12 +1,15 @@
 const { io: ioClient } = require('socket.io-client');
+const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const Message = require('../src/models/Message');
 const Conversation = require('../src/models/Conversation');
+const UserConversationState = require('../src/models/UserConversationState');
 const Tenant = require('../src/models/Tenant');
 const config = require('../src/config');
+const { app } = require('../src/server');
 const {
   connectDb, disconnectDb, clearDb,
-  createTenant, signToken,
+  createTenant, signToken, chatHeaders,
   startSocketServer, stopSocketServer,
 } = require('./helpers');
 
@@ -271,6 +274,113 @@ describe('message:send', () => {
     expect(unread.conversationId).toBe(convId);
     expect(unread.count).toBeGreaterThan(0);
     disconnectAll(alice, bob);
+  });
+
+  // ── Incremental unread counter ───────────────────────────────────────────
+  describe('incremental unread counter', () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    // Collect the first `n` occurrences of an event into an array.
+    function collect(sock, event, n) {
+      return new Promise((resolve) => {
+        const got = [];
+        const handler = (payload) => {
+          got.push(payload);
+          if (got.length >= n) { sock.off(event, handler); resolve(got); }
+        };
+        sock.on(event, handler);
+      });
+    }
+
+    async function dmSetup(name) {
+      const t    = await createTenant(name);
+      const aTok = signToken('alice', 'Alice', t.apiSecret);
+      const bTok = signToken('bob',   'Bob',   t.apiSecret);
+      const conv = await Conversation.create({
+        tenantId: t.apiKey, type: 'dm', participants: ['alice', 'bob'],
+      });
+      return { t, aTok, bTok, convId: String(conv._id) };
+    }
+
+    it('increments cumulatively and persists the count', async () => {
+      const { t, aTok, bTok, convId } = await dmSetup('Unread Inc');
+      const alice = await connectAndJoin(t.apiKey, aTok, convId);
+      const bob   = await connect(t.apiKey, bTok); // connected, not in the room
+      await wait(50);
+
+      const updatesP = collect(bob, 'unread:update', 3);
+      alice.emit('message:send', { conversationId: convId, text: '1' }); await wait(40);
+      alice.emit('message:send', { conversationId: convId, text: '2' }); await wait(40);
+      alice.emit('message:send', { conversationId: convId, text: '3' });
+      const counts = (await updatesP).map((u) => u.count);
+
+      expect(counts).toEqual([1, 2, 3]);
+      const state = await UserConversationState.findOne({ tenantId: t.apiKey, userId: 'bob', conversationId: convId });
+      expect(state.unreadCount).toBe(3);
+      disconnectAll(alice, bob);
+    });
+
+    it('reconciles to zero on mark-read', async () => {
+      const { t, aTok, bTok, convId } = await dmSetup('Unread Read');
+      const alice = await connectAndJoin(t.apiKey, aTok, convId);
+      const bob   = await connect(t.apiKey, bTok);
+      await wait(50);
+
+      alice.emit('message:send', { conversationId: convId, text: 'a' }); await wait(40);
+      alice.emit('message:send', { conversationId: convId, text: 'b' }); await wait(60);
+
+      bob.emit('conversation:join', { conversationId: convId });
+      await wait(50);
+      const readP = once(bob, 'unread:update');
+      bob.emit('message:read', { conversationId: convId });
+      expect((await readP).count).toBe(0);
+
+      const state = await UserConversationState.findOne({ tenantId: t.apiKey, userId: 'bob', conversationId: convId });
+      expect(state.unreadCount).toBe(0);
+      disconnectAll(alice, bob);
+    });
+
+    it('pushes the same count to all of a user\'s devices and keeps one stored row', async () => {
+      const { t, aTok, bTok, convId } = await dmSetup('Unread MultiDevice');
+      const alice = await connectAndJoin(t.apiKey, aTok, convId);
+      const bob1  = await connect(t.apiKey, bTok);
+      const bob2  = await connect(t.apiKey, bTok); // same user, second device
+      await wait(50);
+
+      const p1 = once(bob1, 'unread:update');
+      const p2 = once(bob2, 'unread:update');
+      alice.emit('message:send', { conversationId: convId, text: 'hi' });
+      const [u1, u2] = await Promise.all([p1, p2]);
+
+      // One message → both devices see count 1 (not 2), and there is one row.
+      expect(u1.count).toBe(1);
+      expect(u2.count).toBe(1);
+      const rows = await UserConversationState.find({ tenantId: t.apiKey, userId: 'bob', conversationId: convId });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].unreadCount).toBe(1);
+      disconnectAll(alice, bob1, bob2);
+    });
+
+    it('decrements when the sender deletes an unread message', async () => {
+      const { t, aTok, bTok, convId } = await dmSetup('Unread Delete');
+      const alice = await connectAndJoin(t.apiKey, aTok, convId);
+      const bob   = await connect(t.apiKey, bTok);
+      await wait(50);
+
+      const twoP = collect(bob, 'unread:update', 2);
+      alice.emit('message:send', { conversationId: convId, text: 'first' });  await wait(40);
+      alice.emit('message:send', { conversationId: convId, text: 'second' });
+      await twoP; // bob is now at unread = 2
+
+      const first = await Message.findOne({ tenantId: t.apiKey, conversationId: convId, text: 'first' });
+      const delP  = once(bob, 'unread:update');
+      await request(app).delete(`/v1/messages/${first._id}`).set(chatHeaders(t.apiKey, aTok)).expect(200);
+
+      expect((await delP).count).toBe(1);
+      const state = await UserConversationState.findOne({ tenantId: t.apiKey, userId: 'bob', conversationId: convId });
+      expect(state.unreadCount).toBe(1);
+      disconnectAll(alice, bob);
+    });
   });
 
   it('returns error for non-participant trying to send', async () => {
